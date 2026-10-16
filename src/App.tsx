@@ -8,12 +8,14 @@ import { ContractMatrix } from "./components/ContractMatrix";
 import { MarketsExplorer } from "./components/MarketsExplorer";
 import { Findings } from "./components/Findings";
 import { Planner } from "./components/Planner";
+import { TickerLookup } from "./components/TickerLookup";
 
 const TABS = [
   { id: "sources", label: "Data sources", count: SOURCES.length, title: "Every Polymarket + Kalshi data source", blurb: "Sort and filter on what matters for the study: price at a given time (P1) and order flow / spreads (P2). Click a row for details, tick rows to compare." },
   { id: "timeline", label: "History coverage", title: "How far back each source goes", blurb: "Shaded bands are earnings seasons. More bands inside a bar means more reports to test on." },
   { id: "contracts", label: "Contracts", count: CONTRACT_TYPES.length, title: "Which contracts exist on each venue", blurb: "Mapped to the client's coverage list: earnings, acquisitions, product launches, and macro prints like CPI and PCE." },
   { id: "markets", label: "Earnings markets", title: "Polymarket earnings markets", blurb: "Every 'will X beat EPS?' market, filterable by coverage group, outcome, EPS type and volume. Use it to size the usable sample." },
+  { id: "ticker", label: "Ticker lookup", title: "One ticker, every source", blurb: "Pull Polymarket and Kalshi free, plus whichever paid vendors have a key in .env, for a single company. Run scripts/fetch_ticker.py TICKER to cache a new one." },
   { id: "findings", label: "Verified findings", count: FINDINGS.length, title: "What we checked ourselves", blurb: "Each finding links to the raw API response so anyone can confirm it." },
   { id: "planner", label: "Budget planner", title: "What would we get for the money?", blurb: "Free sources are always included. Add paid ones by the month to see what each priority gains." },
 ] as const;
@@ -85,6 +87,7 @@ export default function App() {
         {tab === "timeline" && <Timeline />}
         {tab === "contracts" && <ContractMatrix />}
         {tab === "markets" && <MarketsExplorer />}
+        {tab === "ticker" && <TickerLookup />}
         {tab === "findings" && <Findings />}
         {tab === "planner" && <Planner />}
       </main>
