@@ -15,11 +15,19 @@ export interface PolymarketTickerMarket {
   conditionId: string | null;
 }
 
+export interface PriceHistory {
+  slug: string;
+  reportDate: string | null;
+  yesToken: string;
+  points: { t: number; p: number }[];
+}
+
 export interface TickerData {
   ticker: string;
   fetchedAt: string;
-  polymarket: { ok: true; markets: PolymarketTickerMarket[] };
-  kalshi: { ok: true; series: Record<string, unknown>[]; events: Record<string, unknown>[] };
+  polymarket: { ok: true; markets: PolymarketTickerMarket[]; rawContract: Record<string, unknown> | null };
+  polymarketPriceHistory: PriceHistory | null;
+  kalshi: { ok: true; series: Record<string, unknown>[]; events: Record<string, unknown>[]; rawContract: Record<string, unknown> | null };
   marketlens?: PaidResult;
   predexon?: PaidResult & { kalshi?: unknown; polymarket?: unknown };
   polymarketdata?: PaidResult;

@@ -2,6 +2,19 @@ import { useEffect, useState } from "react";
 import { TickerData, PaidResult } from "../lib/ticker";
 import { fmtCompactUsd } from "../lib/sort";
 import { Flag } from "./ui";
+import { PriceChart } from "./PriceChart";
+
+function RawContract({ label, data }: { label: string; data: unknown }) {
+  if (!data) return null;
+  return (
+    <details style={{ marginTop: 10 }}>
+      <summary className="label-sm" style={{ cursor: "pointer" }}>Show one real {label} contract, raw</summary>
+      <pre style={{ fontSize: 11, maxHeight: 280, overflow: "auto", background: "var(--grid)", padding: 10, borderRadius: 6, marginTop: 6 }}>
+        {JSON.stringify(data, null, 2)}
+      </pre>
+    </details>
+  );
+}
 
 const PAID_VENDORS = [
   { key: "marketlens", label: "Marketlens" },
@@ -103,7 +116,16 @@ export function TickerLookup() {
                 </tbody>
               </table>
             </div>
+            <div className="card-pad">
+              <RawContract label="Polymarket" data={data.polymarket.rawContract} />
+            </div>
           </div>
+
+          {data.polymarketPriceHistory && (
+            <div className="card card-pad">
+              <PriceChart history={data.polymarketPriceHistory} />
+            </div>
+          )}
 
           <div className="card card-pad">
             <div style={{ fontWeight: 600, marginBottom: 6 }}>Kalshi (free, verified)</div>
@@ -115,6 +137,7 @@ export function TickerLookup() {
                 {data.kalshi.events.length} event{data.kalshi.events.length === 1 ? "" : "s"}
               </div>
             )}
+            <RawContract label="Kalshi" data={data.kalshi.rawContract} />
           </div>
 
           {PAID_VENDORS.map(({ key, label }) => {
@@ -124,7 +147,7 @@ export function TickerLookup() {
                 <div style={{ fontWeight: 600, marginBottom: 6 }}>{label} (paid)</div>
                 {!r && <div className="label-sm">Not fetched (run the script with paid vendors enabled).</div>}
                 {r && !isOk(r) && <div className="label-sm">Skipped: {(r as { reason: string }).reason}</div>}
-                {r && isOk(r) && <PaidBody vendor={key} data={r} />}
+                {r && isOk(r) && <PaidBody vendor={key} label={label} data={r} />}
               </div>
             );
           })}
@@ -134,7 +157,7 @@ export function TickerLookup() {
   );
 }
 
-function PaidBody({ vendor, data }: { vendor: string; data: Extract<PaidResult, { ok: true }> }) {
+function PaidBody({ vendor, label, data }: { vendor: string; label: string; data: Extract<PaidResult, { ok: true }> }) {
   if (vendor === "marketlens") {
     const markets = (data.markets as { event_title: string; question: string; outcomes: { name: string; last_price: number }[] }[]) ?? [];
     const ob = data.sampleOrderbook as { best_bid?: number; best_ask?: number; spread?: number } | null;
@@ -151,6 +174,8 @@ function PaidBody({ vendor, data }: { vendor: string; data: Extract<PaidResult, 
             Sample order book on the top match: best bid {ob.best_bid ?? "—"}, best ask {ob.best_ask ?? "—"}, spread {ob.spread ?? "—"}
           </div>
         )}
+        <RawContract label={label} data={markets[0]} />
+        {ob && <RawContract label={`${label} order book`} data={ob} />}
       </>
     );
   }
@@ -158,19 +183,26 @@ function PaidBody({ vendor, data }: { vendor: string; data: Extract<PaidResult, 
     const k = (data.kalshi as { markets?: { title: string }[] })?.markets ?? [];
     const p = (data.polymarket as { markets?: { title: string }[] })?.markets ?? [];
     return (
-      <div className="label-sm">
-        Kalshi: {k.length} match(es){k[0] ? ` — "${k[0].title}"` : ""}. Polymarket: {p.length} match(es)
-        {p[0] ? ` — "${p[0].title}" (search is fuzzy; double-check relevance)` : ""}.
-      </div>
+      <>
+        <div className="label-sm">
+          Kalshi: {k.length} match(es){k[0] ? ` — "${k[0].title}"` : ""}. Polymarket: {p.length} match(es)
+          {p[0] ? ` — "${p[0].title}" (search is fuzzy; double-check relevance)` : ""}.
+        </div>
+        <RawContract label={`${label} Kalshi`} data={k[0]} />
+        <RawContract label={`${label} Polymarket`} data={p[0]} />
+      </>
     );
   }
   if (vendor === "polymarketdata") {
     const markets = (data.markets as { question: string }[]) ?? [];
     return (
-      <div className="label-sm">
-        {markets.length} market(s) matched{markets[0] ? ` — e.g. "${markets[0].question}"` : ""}.
-      </div>
+      <>
+        <div className="label-sm">
+          {markets.length} market(s) matched{markets[0] ? ` — e.g. "${markets[0].question}"` : ""}.
+        </div>
+        <RawContract label={label} data={markets[0]} />
+      </>
     );
   }
-  return <div className="label-sm">{JSON.stringify(data).slice(0, 200)}</div>;
+  return <RawContract label={label} data={data} />;
 }

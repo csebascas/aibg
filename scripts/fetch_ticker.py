@@ -10,6 +10,7 @@ Run from the repo root.
 """
 import json
 import sys
+import time
 from datetime import datetime, timezone
 from pathlib import Path
 
@@ -38,7 +39,7 @@ def load_env():
 
 def pull_polymarket(ticker):
     """Reuses fetch_markets.py's own pull + slug parser; filters to this ticker."""
-    rows = []
+    rows, raw_contracts = [], []
     for closed in (True, False):
         for ev in fetch(closed):
             for m in ev.get("markets", []):
@@ -48,6 +49,7 @@ def pull_polymarket(ticker):
                     continue
                 t, eps_type, date, consensus = parsed
                 prices = [float(p) for p in as_list(m.get("outcomePrices"))] or [None, None]
+                tokens = as_list(m.get("clobTokenIds"))
                 resolved = bool(m.get("closed")) and prices[0] in (0.0, 1.0)
                 rows.append({
                     "slug": slug, "title": m.get("question") or ev.get("title"),
@@ -56,9 +58,36 @@ def pull_polymarket(ticker):
                     "beat": (prices[0] == 1.0) if resolved else None,
                     "lastPrice": None if resolved else prices[0],
                     "conditionId": m.get("conditionId"),
+                    "yesToken": tokens[0] if tokens else None,
                 })
+                raw_contracts.append(m)  # one full, unprocessed vendor contract record
     rows.sort(key=lambda r: r["reportDate"] or "")
-    return {"ok": True, "markets": rows}
+    return {"ok": True, "markets": rows, "rawContract": raw_contracts[-1] if raw_contracts else None}
+
+
+def pull_price_history(markets):
+    """1-min CLOB price history for the most recent market with a yes-token.
+    Queried one day at a time per the findings (interval=max only gives a
+    short hourly slice; day-sized startTs/endTs windows give full 1-min)."""
+    candidates = [m for m in markets if m.get("yesToken")]
+    if not candidates:
+        return None
+    target = max(candidates, key=lambda m: m["reportDate"] or "")
+    now = int(time.time())
+    report_ts = None
+    if target["reportDate"]:
+        report_ts = int(datetime.strptime(target["reportDate"], "%Y-%m-%d").replace(tzinfo=timezone.utc).timestamp())
+    end = min(now, report_ts + 86400) if report_ts else now
+    start = end - 3 * 86400
+    points, day = [], start
+    while day < end:
+        day_end = min(day + 86400, end)
+        data = get("https://clob.polymarket.com/prices-history",
+                    market=target["yesToken"], startTs=day, endTs=day_end, fidelity=1)
+        points += [{"t": p["t"], "p": p["p"]} for p in data.get("history", [])]
+        day = day_end
+    points.sort(key=lambda p: p["t"])
+    return {"slug": target["slug"], "reportDate": target["reportDate"], "yesToken": target["yesToken"], "points": points}
 
 
 def pull_kalshi(ticker):
@@ -68,7 +97,12 @@ def pull_kalshi(ticker):
     for s in matches:
         page = get(f"{KALSHI}/events", series_ticker=s["ticker"], with_nested_markets="true", limit=20)
         events += page.get("events", [])
-    return {"ok": True, "series": matches, "events": events}
+    raw_contract = None
+    for ev in events:
+        if ev.get("markets"):
+            raw_contract = ev["markets"][0]  # one full, unprocessed vendor contract record
+            break
+    return {"ok": True, "series": matches, "events": events, "rawContract": raw_contract}
 
 
 def pull_marketlens(ticker, key):
@@ -133,11 +167,14 @@ def main():
     env = load_env()
 
     print(f"Polymarket (free)...", file=sys.stderr)
+    pm = pull_polymarket(ticker)
     out = {
         "ticker": ticker,
         "fetchedAt": datetime.now(timezone.utc).isoformat(),
-        "polymarket": pull_polymarket(ticker),
+        "polymarket": pm,
     }
+    print(f"Polymarket 1-min price history...", file=sys.stderr)
+    out["polymarketPriceHistory"] = pull_price_history(pm["markets"])
     print(f"Kalshi (free)...", file=sys.stderr)
     out["kalshi"] = pull_kalshi(ticker)
 
