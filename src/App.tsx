@@ -9,6 +9,7 @@ import { MarketsExplorer } from "./components/MarketsExplorer";
 import { Findings } from "./components/Findings";
 import { Planner } from "./components/Planner";
 import { TickerLookup } from "./components/TickerLookup";
+import { EventDeepDive } from "./components/EventDeepDive";
 
 const TABS = [
   { id: "sources", label: "Data sources", count: SOURCES.length, title: "Every Polymarket + Kalshi data source", blurb: "Sort and filter on what matters for the study: price at a given time (P1) and order flow / spreads (P2). Click a row for details, tick rows to compare." },
@@ -16,6 +17,7 @@ const TABS = [
   { id: "contracts", label: "Contracts", count: CONTRACT_TYPES.length, title: "Which contracts exist on each venue", blurb: "Mapped to the client's coverage list: earnings, acquisitions, product launches, and macro prints like CPI and PCE." },
   { id: "markets", label: "Earnings markets", title: "Polymarket earnings markets", blurb: "Every 'will X beat EPS?' market, filterable by coverage group, outcome, EPS type and volume. Use it to size the usable sample." },
   { id: "ticker", label: "Ticker lookup", title: "One ticker, every source", blurb: "Pull Polymarket and Kalshi free, plus whichever paid vendors have a key in .env, for a single company. Run scripts/fetch_ticker.py TICKER to cache a new one." },
+  { id: "event", label: "Earnings deep dive", title: "One finalized report, every source, on a graph", blurb: "Picks the most recent RESOLVED earnings report (never an open one) and charts price/order flow around it from every source. Run scripts/fetch_event.py TICKER to cache a new one." },
   { id: "findings", label: "Verified findings", count: FINDINGS.length, title: "What we checked ourselves", blurb: "Each finding links to the raw API response so anyone can confirm it." },
   { id: "planner", label: "Budget planner", title: "What would we get for the money?", blurb: "Free sources are always included. Add paid ones by the month to see what each priority gains." },
 ] as const;
@@ -88,6 +90,7 @@ export default function App() {
         {tab === "contracts" && <ContractMatrix />}
         {tab === "markets" && <MarketsExplorer />}
         {tab === "ticker" && <TickerLookup />}
+        {tab === "event" && <EventDeepDive />}
         {tab === "findings" && <Findings />}
         {tab === "planner" && <Planner />}
       </main>
