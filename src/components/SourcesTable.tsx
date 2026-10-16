@@ -37,8 +37,8 @@ export function SourcesTable() {
   const [maxCost, setMaxCost] = useState<number | "">("");
   const [format, setFormat] = useState("all");
   const [sort, setSort] = useState<SortKey<Key>[]>([
-    { key: "fScore", dir: "desc" },
     { key: "pScore", dir: "desc" },
+    { key: "fScore", dir: "desc" },
   ]);
   const [open, setOpen] = useState<string | null>(null);
   const [picked, setPicked] = useState<string[]>([]);
