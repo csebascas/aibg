@@ -126,6 +126,48 @@ export const FINDINGS: Finding[] = [
     ],
   },
   {
+    id: "marketlens-l2-confirmed",
+    venue: "Polymarket",
+    title: "Marketlens really does give full historical L2 depth on real earnings markets",
+    detail:
+      "Pulled a live earnings market (HGV, 'Will Hilton Grand Vacations beat quarterly earnings?') via GET /v1/markets, then its order book via GET /markets/{id}/orderbook: 13 bid levels and 13+ ask levels with price+size, matched to the exact Polymarket condition ID. This is the one paid vendor whose headline claim (full L2 book, not just current price) we've now checked against real data, not just the pricing page. Raw samples saved locally in data/vendor_samples/ (git-ignored, not proof links below since the endpoint needs our API key).",
+    checkedOn: "2026-10-16",
+    links: [
+      { label: "Marketlens order book endpoint docs", url: "https://marketlens.trade/docs/orderbook" },
+    ],
+  },
+  {
+    id: "predexon-ticks-not-free",
+    venue: "Kalshi",
+    title: "Predexon's bulk tick/orderbook data is priced per pull, despite 'orderbook history free on all plans'",
+    detail:
+      "GET /kalshi/markets (metadata/rules) works free and returned real CPI-linked markets. But GET /data/ticks/quote for one day of full Kalshi tick data quoted $503.90 (price_cents: 50390) against a $0 account balance -- so the actual historical book/tick download is blocked until the account is funded. 'Free' appears to mean the request doesn't count against the monthly quota, not that the data itself is free.",
+    correction: true,
+    checkedOn: "2026-10-16",
+    links: [
+      { label: "Predexon Kalshi data docs", url: "https://predexon.com/data/kalshi" },
+    ],
+  },
+  {
+    id: "convexlake-key-scope",
+    venue: "Both",
+    title: "Our Convex Lake key is scoped to a placeholder 'free' exchange, not real Kalshi/Polymarket data",
+    detail:
+      "GET /info with exchange=kalshi returned 403 'Forbidden: your plan does not include this data' with allowed_exchanges: [\"free\"]. Retrying with exchange=free returned 404 'no data for parameters provided, prefix: */free/'. This key can't fetch real venue data as issued -- likely a demo/academic-tier key. Worth asking Convex Lake directly whether the academic-research tier (mentioned on their site) unlocks real Kalshi/Polymarket coverage, or if we need a different key.",
+    correction: true,
+    checkedOn: "2026-10-16",
+    links: [],
+  },
+  {
+    id: "polymarketdata-key-works",
+    venue: "Polymarket",
+    title: "PolymarketData key authenticates and lists real markets; 1-min price / L2 book claims not yet tested",
+    detail:
+      "GET /v1/markets with our X-API-Key returned real open Polymarket markets (slugs, token IDs, dates). That confirms the key works and basic market discovery is real. We have not yet called their price-history or order-book endpoints (undocumented from the pricing page alone), so the headline 1-min price + L2 book claim stays team-research until we do.",
+    checkedOn: "2026-10-16",
+    links: [],
+  },
+  {
     id: "spreads-gap",
     venue: "Polymarket",
     title: "Only real gap in free Polymarket data: past spreads and depth",
