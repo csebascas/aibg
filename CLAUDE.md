@@ -17,7 +17,8 @@ The team is not finance-heavy. Explain finance terms in plain words in UI copy a
    - `team-research`: from vendor docs/pricing pages, not tested.
    - `to-verify`: claimed, unconfirmed.
    Do not upgrade a status without actually pulling data. Do not invent vendor URLs, prices or history dates; leave `url` empty if unknown.
-4. Market-data APIs are public; scripts must not need secrets. If a vendor key is ever needed, read it from `.env` (git-ignored).
+4. **Claude must never read client data.** Anything Claude reads is sent to Anthropic's API. Client files live outside the repo (e.g. `~/client-data/`), are loaded only through the browser upload on the Client correlation tab, and are blocked from Claude's tools by `.claude/settings.json`. Never paste real client rows into chat; never use browser automation on that tab. A CSP in `vite.config.ts` (`connect-src 'self'`) stops the page from sending anything off-machine, and `scripts/hooks/pre-commit` (enabled with `git config core.hooksPath scripts/hooks`) blocks data files and client column names from being committed. No Vercel/hosted deploys.
+5. Market-data APIs are public; scripts must not need secrets. If a vendor key is ever needed, read it from `.env` (git-ignored).
 
 ## Commands
 
@@ -30,9 +31,37 @@ npm run typecheck
 pip install -r scripts/requirements.txt
 python scripts/fetch_markets.py    # all Polymarket earnings markets -> public/data/markets.json + data/markets.parquet
 python scripts/pull_samples.py     # 1-min prices + trades for a few markets -> data/samples/*.parquet
+python scripts/fetch_priors.py     # Yes price 168/72/24/6h before each RESOLVED report -> public/data/priors.json
+python scripts/make_demo_client_file.py   # FAKE client-style file -> ~/client-data/demo_client.csv (to try the tab)
+git config core.hooksPath scripts/hooks   # one-time: enables the pre-commit data guard
 ```
 
 Run Python scripts from the repo root.
+
+## Using the Client correlation tab (teammates start here)
+
+Answers: *would Polymarket's price have predicted the outcome better than the client's own signal?*
+
+One-time setup (after `git clone`):
+1. `npm install`, `python3 -m venv .venv && .venv/bin/pip install -r scripts/requirements.txt`
+2. `git config core.hooksPath scripts/hooks` (blocks committing data files)
+3. Put client files in `~/client-data/` (outside the repo). Never in the repo, never in chat.
+
+Each time:
+1. Public data only (needs internet, sends no client info): `python scripts/fetch_markets.py` then `python scripts/fetch_priors.py` (add `--tickers AMD TSLA` or `--limit 200` to go faster; resumable).
+2. Ideally go offline now (turn off Wi-Fi), then `npm run dev` -> http://127.0.0.1:5173 -> **Client correlation** tab.
+3. Choose the file. Columns are auto-detected for the client's FactSet layout (`TICKER_SYMBOL`, `END_DATE`, `METRIC_VALUE`, `METRIC_NAME`, `METRIC_TYPE`); comma or tab separated. Otherwise pick columns by hand.
+4. Pick ONE metric and a *forecast-like* kind (Consensus/Estimate). Don't use "Reported": that is the answer known after the fact (the tab warns).
+5. Read "Would the market have informed you better?":
+   - **Brier score** = average squared miss between a probability and what happened (lower is better). **Skill** = improvement over always guessing the base rate. **AUC** = how well it ranks beats above misses (0.5 = coin flip).
+   - **Market vs your signal (p)**: paired test, under 0.05 means the accuracy gap is unlikely to be luck.
+   - **Market adds to your signal (p)**: likelihood-ratio test, under 0.05 means the market carries information your signal lacks. That is the headline number for the study.
+   - Your signal is scored out-of-sample (10-fold cross-validation) so it can't memorize the answers. Fewer than 30 matched reports = a hint, not a result.
+6. No match? The tab lists tickers with no cached market. `python scripts/fetch_ticker.py TICKER` fetches one (sends only the ticker).
+
+Try it without client data: `python scripts/make_demo_client_file.py`, then choose `~/client-data/demo_client.csv`. Demo numbers are invented.
+
+Limits: the market only predicts an **EPS beat/miss** (Polymarket). The prior price is anchored to 00:00 UTC on the report date so it is always pre-report. Kalshi has no EPS beat/miss markets, so it is not in this test yet.
 
 ## Layout
 
@@ -43,6 +72,8 @@ src/
   data/findings.ts       things we verified, with proof links
   data/sectors.ts        DRAFT ticker -> client coverage group map (confirm with client)
   data/sampleMarkets.ts  ~25 hand-checked markets shown before fetch_markets.py is run
+  lib/analysis.ts        Brier/skill/AUC, cross-validated logistic models, paired test, likelihood-ratio tests, calibration
+  lib/clientSchema.ts    client file column names + date/ticker normalisers (names only, never values)
   lib/score.ts           P1/P2 scores, history months, earnings seasons
   lib/sort.ts            multi-column sort (shift-click adds tie-breakers)
   lib/markets.ts         EarningsMarket type + slug parser (mirror of parse_slug in fetch_markets.py)
@@ -76,7 +107,8 @@ Stack: Vite 5, React 18, TypeScript (strict), plain CSS with tokens in `src/styl
 ## Backlog (good next tasks)
 
 - [ ] Per-market page: 1-min price chart from local Parquet/JSON with the report time marked.
-- [ ] Calibration chart: bucket markets by price N hours before report vs actual beat rate.
+- [ ] Calibration chart (table exists in the Client correlation tab; add a plot).
+- [ ] Kalshi pre-report prices for the KPI ladders, so Kalshi can enter the same test.
 - [ ] Load the client's data locally (CSV/Parquet drop zone, never uploaded) and join on ticker + report date.
 - [ ] Kalshi pull script for KPI ladders and CPI series.
 - [ ] Fill in the `unchecked` cells in `src/data/contracts.ts`.

@@ -1,0 +1,22 @@
+{
+  "permissions": {
+    "deny": [
+      "Read(**/*.csv)",
+      "Read(**/*.tsv)",
+      "Read(**/*.xlsx)",
+      "Read(**/*.xls)",
+      "Read(**/*.parquet)",
+      "Read(**/*.duckdb)",
+      "Read(/data/**)",
+      "Read(/client-data/**)",
+      "Read(~/client-data/**)",
+      "Read(./.env)",
+      "Read(./.env.*)",
+      "Bash(cat *.csv*)",
+      "Bash(head *.csv*)",
+      "Bash(tail *.csv*)",
+      "Bash(grep * *.csv*)",
+      "mcp__claude-in-chrome"
+    ]
+  }
+}

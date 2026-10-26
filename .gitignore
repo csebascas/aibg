@@ -16,3 +16,12 @@ public/data/*
 __pycache__/
 *.pyc
 .venv/
+
+# Client data formats. Never commit these anywhere in the repo.
+*.csv
+*.tsv
+*.xlsx
+*.xls
+*.zip
+client-data/
+!scripts/**/*.csv

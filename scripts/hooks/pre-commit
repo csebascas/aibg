@@ -1,0 +1,11 @@
+#!/bin/sh
+# Blocks commits that contain client data. Installed via: git config core.hooksPath scripts/hooks
+bad=$(git diff --cached --name-only --diff-filter=ACM | grep -iE '\.(csv|tsv|xlsx|xls|parquet|duckdb|zip)$|(^|/)(client-data|data)/|(^|/)\.env')
+if [ -n "$bad" ]; then
+  echo "BLOCKED: data-like files staged (client data must never be committed):"; echo "$bad"; exit 1
+fi
+# Client schema column names must never appear in committed content (the parser may name them via the allowlist file).
+hit=$(git diff --cached -U0 -- . ':!scripts/hooks/pre-commit' ':!src/lib/clientSchema.ts' ':!CLAUDE.md' | grep -E '^\+' | grep -E 'FACTSET_ENTITY_ID|FACTSET_ULTIMATE_PARENT|AF_REPORT_PRODUCT_ID|ULTIMATE_PARENT_IDENTIFIERS')
+if [ -n "$hit" ]; then
+  echo "BLOCKED: client schema column names found in staged changes:"; echo "$hit" | head -5; exit 1
+fi
