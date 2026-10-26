@@ -266,3 +266,30 @@ table.grid { width: 100%; border-collapse: collapse; font-variant-numeric: tabul
 
 /* Keep expanded row details inside the visible area when the table scrolls sideways. */
 .detail-row .detail-grid { position: sticky; left: 16px; max-width: min(1240px, calc(100vw - 96px)); }
+
+/* Row-by-row view: table on the left (collapsible), detail on the right */
+.rows-layout { display: grid; grid-template-columns: minmax(340px, 5fr) 7fr; gap: 16px; align-items: start; }
+.rows-layout.collapsed { grid-template-columns: 44px 1fr; }
+.rows-strip { display: flex; flex-direction: column; align-items: center; gap: 10px; padding: 8px 0; }
+.rows-strip .vert { writing-mode: vertical-rl; transform: rotate(180deg); }
+@media (max-width: 900px) { .rows-layout, .rows-layout.collapsed { grid-template-columns: 1fr; } }
+
+/* Color key under charts: swatch + words (never color alone) */
+.legend { display: flex; flex-wrap: wrap; gap: 4px 18px; margin: 4px 0 2px; }
+.legend span { display: inline-flex; align-items: center; gap: 6px; font-size: 12px; color: var(--ink-2); }
+.legend i { display: inline-block; width: 18px; height: 0; border-top: 3px solid var(--pm); }
+.legend i.band { height: 10px; border: 0; background: var(--axis); opacity: 0.5; }
+.legend i.dash { border-top: 2px dashed var(--muted); }
+.legend i.beat { width: 10px; height: 10px; border: 0; border-radius: 50%; background: var(--good); }
+.legend i.miss::before { content: "✕"; color: var(--bad); font-style: normal; font-weight: 700; }
+.legend i.miss { width: auto; border: 0; height: auto; }
+.legend i.open { width: 10px; height: 10px; border: 2px solid var(--pm); border-radius: 50%; }
+
+/* Stat tiles with a verdict tone (the words always say it too) */
+.tile.tone-good { border-left: 3px solid var(--good); }
+.tile.tone-good .v { color: var(--good-ink); }
+.tile.tone-bad { border-left: 3px solid var(--bad); }
+.tile.tone-bad .v { color: var(--bad); }
+.flag-beat { color: var(--good-ink); font-weight: 600; }
+.flag-miss { color: var(--bad); font-weight: 600; }
+.flag-open { color: var(--muted); }

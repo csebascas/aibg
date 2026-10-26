@@ -147,6 +147,7 @@ export function analyze(obs: Obs[]): Analysis | null {
   const qBoth = crossVal(n, K, (tr) => { const m = fit(tr.map((i) => Fxp[i]), tr.map((i) => y[i])); return (i) => predict(m, Fxp[i]); });
   const qMarket = obs.map((o) => clamp(o.p));
 
+  const wClient = fit(Fx, y).w[1];
   const bB = brier(qBase, y), bM = brier(qMarket, y), bR = brier(qRecal, y), bC = brier(qClient, y), bX = brier(qBoth, y);
   const skill = (b: number) => (bB > 0 ? 1 - b / bB : 0);
 
@@ -175,7 +176,9 @@ export function analyze(obs: Obs[]): Analysis | null {
     n, nBeat, baseRate: nBeat / n, folds: K,
     brier: { baseline: bB, market: bM, marketRecal: bR, client: bC, combined: bX },
     skill: { market: skill(bM), client: skill(bC), combined: skill(bX) },
-    auc: { market: auc(qMarket, y), client: auc(qClient, y) },
+    // Client AUC ranks rows by the signal in the direction the data supports (1 fitted parameter, so no overfitting);
+    // cross-validated probabilities would bias a weak signal below 0.5.
+    auc: { market: auc(qMarket, y), client: auc(Fx.map((r) => wClient * r[0]), y) },
     paired: { meanDiff: md, ci: [boots[Math.floor(0.025 * boots.length)], boots[Math.floor(0.975 * boots.length)]], p },
     lr: { marketAddsToClient: { stat: lrMarket, p: chi2Df1P(lrMarket) }, clientAddsToMarket: { stat: lrClient, p: chi2Df1P(lrClient) } },
     calibration: bins,

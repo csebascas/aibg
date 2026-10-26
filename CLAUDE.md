@@ -60,6 +60,10 @@ Each time:
    - Your signal is scored out-of-sample (10-fold cross-validation) so it can't memorize the answers. Fewer than 30 matched reports = a hint, not a result.
 6. No match? The tab lists tickers with no cached market. `python scripts/fetch_ticker.py TICKER` fetches one (sends only the ticker).
 
+**Row by row view (default).** Step through the file one report at a time: filter by ticker(s), search any column, or filter by market status; click a row or use ↑/↓. For the selected row you get the client's values, the matching Polymarket market (pick one if several fit), a **minute-by-minute price chart** (step line; drag to zoom, double-click to reset; presets for the final 24h / report day; y scale = 0-100%, zoom-to-data or log-odds; markers at 168/72/24/6h before the report day), the price at each horizon with how stale it was, drift, 7-day range, data coverage, jumpiness, and for settled markets Brier score, log loss and "leaned the right way". Every stat shows a plain sentence and its formula; a glossary is at the bottom. Times are UTC and "report day" is the whole UTC day because we only know the date. **Whole file view** pools every row for the significance tests above.
+
+The minute prices come from a dev-server-only endpoint (`vite-pm-plugin.ts`, `/api/pm/minutes`) so the browser itself never talks to the internet (CSP stays `connect-src 'self'`). It forwards only a public market token id + time range to `clob.polymarket.com`; the uploaded file never goes near it. It is GET-only, validates inputs, rejects non-same-origin requests, and caches past windows in `data/cache/minutes/` (git-ignored). It does not exist in `npm run build` / `preview`. Keep Vite >= 5.4.12 (older dev servers can be read by any website open in your browser).
+
 Try it without client data: `python scripts/make_demo_client_file.py`, then choose `~/client-data/demo_client.csv`. Demo numbers are invented.
 
 Limits: the market only predicts an **EPS beat/miss** (Polymarket). The prior price is anchored to 00:00 UTC on the report date so it is always pre-report. Kalshi has no EPS beat/miss markets, so it is not in this test yet.
@@ -73,6 +77,9 @@ src/
   data/findings.ts       things we verified, with proof links
   data/sectors.ts        DRAFT ticker -> client coverage group map (confirm with client)
   data/sampleMarkets.ts  ~25 hand-checked markets shown before fetch_markets.py is run
+  lib/rowStats.ts        per-report stats from 1-min prices: price at 168/72/24/6h, drift, coverage, Brier/log loss
+  components/RowExplorer.tsx + MinuteChart.tsx   row-by-row view and the zoomable minute chart
+  vite-pm-plugin.ts      dev-only local endpoint for 1-min Polymarket prices (repo root)
   lib/analysis.ts        Brier/skill/AUC, cross-validated logistic models, paired test, likelihood-ratio tests, calibration
   lib/clientSchema.ts    client file column names + date/ticker normalisers (names only, never values)
   lib/score.ts           P1/P2 scores, history months, earnings seasons
@@ -101,7 +108,7 @@ Stack: Vite 5, React 18, TypeScript (strict), plain CSS with tokens in `src/styl
 ## Conventions
 
 - Add a source: append to `SOURCES` in `src/data/sources.ts`; everything else derives from it.
-- Charts follow the repo's palette: Polymarket = `--pm` (blue), Kalshi = `--kalshi` (orange). Never color alone: pair with a label or icon. One y-axis per chart. Hover tooltips on charts.
+- Charts follow the repo's palette: Polymarket = `--pm` (blue), Kalshi = `--kalshi` (orange). **Orange means Kalshi only.** Outcomes: beat = `--good` green ● / `flag-beat`, missed = `--bad` red ✕ / `flag-miss`, open/unknown = hollow blue ○ / `flag-open` muted. Neutral gray (`--axis`, `--muted`) for report-day band and horizon markers. Every chart carries a `.legend` key with swatch + words. Never color alone: pair with a label or icon. One y-axis per chart. Hover tooltips on charts.
 - Keep `parseSlug` (TS) and `parse_slug` (Python) in sync.
 - After UI changes, run `npm run build` and look at the page.
 

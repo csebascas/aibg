@@ -6,6 +6,7 @@ import { pearson } from "../lib/correlation";
 import { CLIENT_COLS, UNIT_COL, bareTicker, dayDiff, parseUnit, toIsoDate } from "../lib/clientSchema";
 import { ScatterChart } from "./ScatterChart";
 import { ClientAnalysis } from "./ClientAnalysis";
+import { RowExplorer } from "./RowExplorer";
 import { Obs } from "../lib/analysis";
 
 export function ClientCorrelation() {
@@ -21,6 +22,7 @@ export function ClientCorrelation() {
   const [unitFilter, setUnitFilter] = useState("");
   const [tolerance, setTolerance] = useState(3);
   const [hours, setHours] = useState("24");
+  const [view, setView] = useState<"row" | "file">("row");
   const [priors, setPriors] = useState<Record<string, Record<string, number | null>>>({});
 
   useEffect(() => {
@@ -82,6 +84,15 @@ export function ClientCorrelation() {
   const scaleName = displayScale >= 1e12 ? "T" : displayScale >= 1e9 ? "B" : displayScale >= 1e6 ? "M" : displayScale >= 1e3 ? "K" : "";
   const unitLabel = unitFilter && unitFilter !== "Unrecognized" ? `${unitFilter}${scaleName ? ` (${scaleName})` : ""}` : "";
 
+  // Rows that pass the metric / kind / unit pickers (shared by both views).
+  const eligible = useMemo(() => rows.map((_, i) => i).filter((i) => {
+    const r = rows[i];
+    if (nameFilter && r[nameCol] !== nameFilter) return false;
+    if (typeFilter && r[typeCol] !== typeFilter) return false;
+    if (unitCol >= 0 && unitFilter && (parseUnit(r[unitCol] ?? "")?.group ?? "Unrecognized") !== unitFilter) return false;
+    return true;
+  }), [rows, nameFilter, typeFilter, unitFilter, nameCol, typeCol, unitCol]);
+
   const matched = useMemo(() => {
     if (!tickerCol || !dateCol || !valueCol) return [];
     const ti = headers.indexOf(tickerCol), di = headers.indexOf(dateCol), vi = headers.indexOf(valueCol);
@@ -118,7 +129,16 @@ export function ClientCorrelation() {
     return [...set].sort();
   }, [rows, headers, tickerCol, byTicker]);
 
-  const stat = useMemo(() => pearson(matched), [matched]);
+  // Market price used for plotting: the pre-report price for settled markets, the live price for open ones.
+  const pricePts = useMemo(() => matched.flatMap((m) => {
+    const price = m.mk.resolved ? priors[m.mk.slug]?.[hours] : m.mk.lastPrice;
+    return price === null || price === undefined ? [] : [{ x: m.x, y: price, label: m.label, group: m.mk.beat === null ? undefined : (m.mk.beat ? 1 : 0) as 0 | 1 }];
+  }), [matched, priors, hours]);
+  const outcomePts = useMemo(() => matched.filter((m) => m.mk.resolved && m.mk.beat !== null).map((m) => ({ x: m.x, y: m.mk.beat ? 1 : 0 })), [matched]);
+  const statPrice = useMemo(() => pearson(pricePts), [pricePts]);
+  const statOutcome = useMemo(() => pearson(outcomePts), [outcomePts]);
+  const strength = (r: number | null, p: number | null) => r === null ? "Need at least 3 points." :
+    `${Math.abs(r) < 0.1 ? "No meaningful relationship" : Math.abs(r) < 0.3 ? "Weak relationship" : Math.abs(r) < 0.5 ? "Moderate relationship" : "Strong relationship"}${p !== null ? (p < 0.05 ? ", statistically significant (p < 0.05)." : ", not statistically significant.") : "."}`;
 
   // Resolved reports that also have a market price from before the report: the fair-test sample.
   const obs = useMemo<Obs[]>(() => matched.flatMap((m) => {
@@ -186,6 +206,11 @@ export function ClientCorrelation() {
                 </select>
               </label>
             )}
+            <label className="chk"><span className="label-sm">Market price taken … hours before the report day</span>
+              <select className="sel" value={hours} onChange={(e) => setHours(e.target.value)}>
+                {["168", "72", "24", "6"].map((h) => <option key={h} value={h}>{h}h</option>)}
+              </select>
+            </label>
             <label className="chk"><span className="label-sm">Date match window (± days)</span>
               <select className="sel" value={tolerance} onChange={(e) => setTolerance(Number(e.target.value))}>
                 {[0, 1, 3, 7, 14].map((d) => <option key={d} value={d}>{d}</option>)}
@@ -198,35 +223,43 @@ export function ClientCorrelation() {
       {headers.length === 0 && <div className="card empty">Choose a CSV/TSV with a ticker, a date, and a numeric column of your own (the client FactSet layout is detected automatically).</div>}
 
       {headers.length > 0 && (
+        <div className="filters" style={{ margin: "4px 0 12px" }}>
+          <button className={`btn${view === "row" ? " primary" : ""}`} aria-pressed={view === "row"} onClick={() => setView("row")}>Row by row (minute-level)</button>
+          <button className={`btn${view === "file" ? " primary" : ""}`} aria-pressed={view === "file"} onClick={() => setView("file")}>Whole file (statistics)</button>
+          <span className="label-sm">{view === "row" ? "Step through one report at a time and see the market minute by minute." : "Pool every matched row and test whether the market beat your signal."}</span>
+        </div>
+      )}
+      {headers.length > 0 && view === "row" && (
+        <RowExplorer headers={headers} rows={rows} eligible={eligible} tickerCol={tickerCol} dateCol={dateCol} valueCol={valueCol}
+          byTicker={byTicker} tolerance={tolerance} hours={hours} />
+      )}
+      {view === "file" && (
+        <>
+      {headers.length > 0 && (
         <div className="two-col">
           <div className="card card-pad">
-            <div style={{ fontWeight: 600, marginBottom: 2 }}>Your signal vs. the market</div>
+            <div style={{ fontWeight: 600, marginBottom: 2 }}>Your signal vs. Polymarket's price {hours}h before the report</div>
             <div className="label-sm" style={{ marginBottom: 10 }}>
-              Market y-value is the open market's last Yes price, or the resolved outcome (beat=1, miss=0) once it's settled.
+              Each dot is one earnings report: green ● = the company beat its estimate, red ✕ = it missed, hollow blue ○ = not settled yet.
+              Open markets use today's price. Change the hours or date window above and the dots move.
             </div>
-            <ScatterChart points={matched} xLabel={`${valueCol || "your signal"}${unitLabel ? ` · ${unitLabel}` : ""}`} yLabel="Polymarket Yes price / outcome" />
+            <ScatterChart points={pricePts} xLabel={`${valueCol || "your signal"}${unitLabel ? ` · ${unitLabel}` : ""}`} yLabel={`Yes price (${hours}h before)`} />
           </div>
           <div className="card card-pad">
-            <div style={{ fontWeight: 600, marginBottom: 10 }}>Pearson correlation</div>
+            <div style={{ fontWeight: 600, marginBottom: 10 }}>How strongly does your signal move with…</div>
             <div className="tiles" style={{ gridTemplateColumns: "1fr 1fr" }}>
-              <div className="card tile"><div className="k">r</div><div className="v">{stat.r === null ? "—" : stat.r.toFixed(3)}</div></div>
-              <div className="card tile"><div className="k">p-value</div><div className="v">{stat.p === null ? "—" : stat.p.toFixed(4)}</div></div>
+              <div className="card tile"><div className="k">…the market price (r, n={pricePts.length})</div><div className="v">{statPrice.r === null ? "—" : statPrice.r.toFixed(3)}</div><div className="label-sm">p = {statPrice.p === null ? "—" : statPrice.p.toFixed(4)}</div></div>
+              <div className="card tile"><div className="k">…what actually happened (r, n={outcomePts.length})</div><div className="v">{statOutcome.r === null ? "—" : statOutcome.r.toFixed(3)}</div><div className="label-sm">p = {statOutcome.p === null ? "—" : statOutcome.p.toFixed(4)}</div></div>
             </div>
             <div className="label-sm" style={{ marginTop: 10 }}>
-              {matched.length} of {rows.length} uploaded rows matched a known ticker + report date.
+              <b>Matched:</b> {matched.length} of {rows.length} rows · <b>settled:</b> {outcomePts.length} · <b>with a {hours}h price:</b> {obs.length}.
               {matched.length < 3 && " Need at least 3 matched rows for a correlation."}
             </div>
+            <div className="label-sm" style={{ marginTop: 6 }}>Signal vs price: {strength(statPrice.r, statPrice.p)}</div>
+            <div className="label-sm" style={{ marginTop: 4 }}>Signal vs outcome: {strength(statOutcome.r, statOutcome.p)}</div>
             {missing.length > 0 && (
               <div className="label-sm" style={{ marginTop: 6 }}>
                 No cached market for: {missing.join(", ")}. Fetch one with <code>python scripts/fetch_ticker.py TICKER</code> (sends only the ticker symbol).
-              </div>
-            )}
-            {stat.r !== null && (
-              <div className="label-sm" style={{ marginTop: 6 }}>
-                {Math.abs(stat.r) < 0.1 ? "No meaningful linear relationship." :
-                 Math.abs(stat.r) < 0.3 ? "Weak relationship." :
-                 Math.abs(stat.r) < 0.5 ? "Moderate relationship." : "Strong relationship."}
-                {stat.p !== null && (stat.p < 0.05 ? " Statistically significant at p < 0.05." : " Not statistically significant at the 0.05 level.")}
               </div>
             )}
           </div>
@@ -235,17 +268,14 @@ export function ClientCorrelation() {
       {headers.length > 0 && (
         <>
           <div className="filters" style={{ marginTop: 16 }}>
-            <label className="chk"><span className="label-sm">Market price taken … hours before the report day</span>
-              <select className="sel" value={hours} onChange={(e) => setHours(e.target.value)}>
-                {["168", "72", "24", "6"].map((h) => <option key={h} value={h}>{h}h</option>)}
-              </select>
-            </label>
             {Object.keys(priors).length === 0 && <span className="label-sm">No pre-report prices cached yet: run <code>python scripts/fetch_priors.py</code></span>}
-            {unitGroups.length > 1 && !unitFilter && <span className="label-sm" style={{ color: "var(--bad, #e5484d)" }}>⚠ File mixes units ({unitGroups.join(", ")}). Pick one unit above before trusting the correlation.</span>}
-            {unitFilter === "Unrecognized" && <span className="label-sm" style={{ color: "var(--bad, #e5484d)" }}>⚠ These unit labels weren't recognised, so values are used as-is.</span>}
-            {typeFilter === "Reported" && <span className="label-sm" style={{ color: "var(--bad, #e5484d)" }}>⚠ "Reported" values are only known after the event: that is look-ahead, not a forecast.</span>}
+            {unitGroups.length > 1 && !unitFilter && <span className="label-sm" style={{ color: "var(--bad)" }}>⚠ File mixes units ({unitGroups.join(", ")}). Pick one unit above before trusting the correlation.</span>}
+            {unitFilter === "Unrecognized" && <span className="label-sm" style={{ color: "var(--bad)" }}>⚠ These unit labels weren't recognised, so values are used as-is.</span>}
+            {typeFilter === "Reported" && <span className="label-sm" style={{ color: "var(--bad)" }}>⚠ "Reported" values are only known after the event: that is look-ahead, not a forecast.</span>}
           </div>
           <ClientAnalysis obs={obs} hours={hours} />
+        </>
+      )}
         </>
       )}
     </>

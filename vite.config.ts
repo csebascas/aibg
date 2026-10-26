@@ -1,5 +1,6 @@
 import { defineConfig } from "vite";
 import react from "@vitejs/plugin-react";
+import { pmMinutes } from "./vite-pm-plugin";
 
 // Bound to 127.0.0.1 (see package.json scripts): the dev server is never
 // reachable from other machines, so local client data stays local.
@@ -21,7 +22,7 @@ const csp = [
 const headers = { "Content-Security-Policy": csp, "Referrer-Policy": "no-referrer", "X-Content-Type-Options": "nosniff" };
 
 export default defineConfig({
-  plugins: [react()],
+  plugins: [react(), pmMinutes()],
   server: { port: 5173, strictPort: false, host: "127.0.0.1", headers },
   preview: { host: "127.0.0.1", headers },
 });

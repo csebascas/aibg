@@ -25,3 +25,6 @@ __pycache__/
 *.zip
 client-data/
 !scripts/**/*.csv
+
+# build cache
+tsconfig.tsbuildinfo

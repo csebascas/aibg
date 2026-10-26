@@ -30,6 +30,10 @@ def main():
     if not MARKETS.exists():
         sys.exit("run python scripts/fetch_markets.py first")
     rows = [m for m in json.loads(MARKETS.read_text()) if m["resolved"] and m["beat"] is not None]
+    priors_path = ROOT / "public" / "data" / "priors.json"
+    if priors_path.exists():  # only use markets that have a pre-report price, so the tab has something to test
+        priors = json.loads(priors_path.read_text())
+        rows = [m for m in rows if (priors.get(m["slug"]) or {}).get("24") is not None] or rows
     random.seed(1)
     random.shuffle(rows)
     out = Path(args.out)
