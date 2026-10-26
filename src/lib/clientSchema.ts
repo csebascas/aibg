@@ -27,3 +27,36 @@ export function dayDiff(a: string, b: string): number {
 export function bareTicker(raw: string): string {
   return raw.trim().toUpperCase().split(/[\s.]/)[0];
 }
+
+/** Column holding the unit label, e.g. "USD (M)", "%", "COUNT (000's)". */
+export const UNIT_COL = "AF_METRIC_UNIT";
+
+export interface ParsedUnit {
+  /** Things that can be compared with each other: a currency code ("USD", "RMB"), "%" or "count". */
+  group: string;
+  /** Multiply a raw value by this to get it in the group's base unit (dollars, individual items, percent points). */
+  scale: number;
+  /** Original text, trimmed. */
+  label: string;
+}
+
+const SCALE: Record<string, number> = { "": 1, "$": 1, "K": 1e3, "000'S": 1e3, "000S": 1e3, "THOUSANDS": 1e3, "M": 1e6, "MM": 1e6, "MILLIONS": 1e6, "B": 1e9, "BN": 1e9, "BILLIONS": 1e9, "T": 1e12 };
+const COUNT_WORDS = new Set(["COUNT", "COUNTS", "UNIT", "UNITS"]);
+
+/**
+ * Parse a unit label. Handles currency + scale ("USD (M)", "RMB (B)", "USD ($)"), "%",
+ * and counts ("COUNT (M)", "Unit (000's)", "Units"). Returns null for anything unrecognised:
+ * we never guess a unit, and we never convert between currencies (no exchange rates).
+ */
+export function parseUnit(raw: string): ParsedUnit | null {
+  const label = raw.trim();
+  if (!label) return null;
+  if (label === "%" || /^percent(age)?$/i.test(label)) return { group: "%", scale: 1, label };
+  const m = label.toUpperCase().match(/^([A-Z]+)\s*(?:\(([^)]*)\))?$/);
+  if (!m) return null;
+  const scale = SCALE[(m[2] ?? "").trim()];
+  if (scale === undefined) return null;
+  if (COUNT_WORDS.has(m[1])) return { group: "count", scale, label };
+  if (/^[A-Z]{3}$/.test(m[1])) return { group: m[1], scale, label }; // USD, RMB, EUR, ...
+  return null;
+}

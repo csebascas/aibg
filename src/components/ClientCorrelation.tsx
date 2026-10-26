@@ -3,7 +3,7 @@ import { EarningsMarket } from "../lib/markets";
 import { SAMPLE_MARKETS } from "../data/sampleMarkets";
 import { parseCsv } from "../lib/csv";
 import { pearson } from "../lib/correlation";
-import { CLIENT_COLS, bareTicker, dayDiff, toIsoDate } from "../lib/clientSchema";
+import { CLIENT_COLS, UNIT_COL, bareTicker, dayDiff, parseUnit, toIsoDate } from "../lib/clientSchema";
 import { ScatterChart } from "./ScatterChart";
 import { ClientAnalysis } from "./ClientAnalysis";
 import { Obs } from "../lib/analysis";
@@ -18,6 +18,7 @@ export function ClientCorrelation() {
   const [valueCol, setValueCol] = useState("");
   const [nameFilter, setNameFilter] = useState("");
   const [typeFilter, setTypeFilter] = useState("");
+  const [unitFilter, setUnitFilter] = useState("");
   const [tolerance, setTolerance] = useState(3);
   const [hours, setHours] = useState("24");
   const [priors, setPriors] = useState<Record<string, Record<string, number | null>>>({});
@@ -44,6 +45,7 @@ export function ClientCorrelation() {
       setValueCol(guess([CLIENT_COLS.value.toLowerCase(), "value", "signal", "score", "probability"]));
       setNameFilter("");
       setTypeFilter("");
+      setUnitFilter("");
     };
     reader.readAsText(file);
   };
@@ -57,8 +59,28 @@ export function ClientCorrelation() {
   const nameCol = headers.indexOf(CLIENT_COLS.metricName);
   const typeCol = headers.indexOf(CLIENT_COLS.metricType);
   const distinct = (ci: number) => (ci < 0 ? [] : [...new Set(rows.map((r) => r[ci] ?? ""))].filter(Boolean).sort());
+  const unitCol = headers.indexOf(UNIT_COL);
+  // Unit groups present: "USD", "RMB", "%", "count", plus "Unrecognized" (never guessed, never mixed in silently).
+  const unitGroups = useMemo(() => {
+    if (unitCol < 0) return [];
+    return [...new Set(rows.map((r) => parseUnit(r[unitCol] ?? "")?.group ?? "Unrecognized"))].sort();
+  }, [rows, unitCol]);
   const names = useMemo(() => distinct(nameCol), [rows, nameCol]);
   const types = useMemo(() => distinct(typeCol), [rows, typeCol]);
+
+  // Show values in the most common scale of the chosen unit group (e.g. USD in millions), so mixed
+  // "USD (M)" and "USD (B)" rows line up on one axis.
+  const displayScale = useMemo(() => {
+    if (unitCol < 0 || !unitFilter) return 1;
+    const counts = new Map<number, number>();
+    for (const r of rows) {
+      const u = parseUnit(r[unitCol] ?? "");
+      if (u && u.group === unitFilter) counts.set(u.scale, (counts.get(u.scale) ?? 0) + 1);
+    }
+    return [...counts.entries()].sort((a, b) => b[1] - a[1])[0]?.[0] ?? 1;
+  }, [rows, unitCol, unitFilter]);
+  const scaleName = displayScale >= 1e12 ? "T" : displayScale >= 1e9 ? "B" : displayScale >= 1e6 ? "M" : displayScale >= 1e3 ? "K" : "";
+  const unitLabel = unitFilter && unitFilter !== "Unrecognized" ? `${unitFilter}${scaleName ? ` (${scaleName})` : ""}` : "";
 
   const matched = useMemo(() => {
     if (!tickerCol || !dateCol || !valueCol) return [];
@@ -70,7 +92,12 @@ export function ClientCorrelation() {
       if (typeFilter && row[typeCol] !== typeFilter) continue;
       const ticker = bareTicker(row[ti] ?? "");
       const date = toIsoDate(row[di] ?? "");
-      const x = Number(row[vi]);
+      let x = Number(row[vi]);
+      if (unitCol >= 0 && unitFilter) {
+        const u = parseUnit(row[unitCol] ?? "");
+        if ((u?.group ?? "Unrecognized") !== unitFilter) continue;
+        if (u) x = (x * u.scale) / displayScale;
+      }
       if (!ticker || !date || !Number.isFinite(x)) continue;
       const mk = (byTicker.get(ticker) ?? [])
         .filter((c) => dayDiff(c.reportDate, date) <= tolerance)
@@ -81,7 +108,7 @@ export function ClientCorrelation() {
       out.push({ x, y, label: `${ticker} ${date}`, mk });
     }
     return out;
-  }, [rows, headers, tickerCol, dateCol, valueCol, byTicker, nameFilter, typeFilter, tolerance, nameCol, typeCol]);
+  }, [rows, headers, tickerCol, dateCol, valueCol, byTicker, nameFilter, typeFilter, tolerance, nameCol, typeCol, unitCol, unitFilter, displayScale]);
 
   // Tickers in the file with no cached market: only these public ticker symbols are ever shown as commands.
   const missing = useMemo(() => {
@@ -152,6 +179,13 @@ export function ClientCorrelation() {
                 </select>
               </label>
             )}
+            {unitGroups.length > 0 && (
+              <label className="chk"><span className="label-sm">Unit (don't mix dollars, yuan, % and counts)</span>
+                <select className="sel" value={unitFilter} onChange={(e) => setUnitFilter(e.target.value)}>
+                  <option value="">All units (not comparable)</option>{unitGroups.map((n) => <option key={n}>{n}</option>)}
+                </select>
+              </label>
+            )}
             <label className="chk"><span className="label-sm">Date match window (± days)</span>
               <select className="sel" value={tolerance} onChange={(e) => setTolerance(Number(e.target.value))}>
                 {[0, 1, 3, 7, 14].map((d) => <option key={d} value={d}>{d}</option>)}
@@ -170,7 +204,7 @@ export function ClientCorrelation() {
             <div className="label-sm" style={{ marginBottom: 10 }}>
               Market y-value is the open market's last Yes price, or the resolved outcome (beat=1, miss=0) once it's settled.
             </div>
-            <ScatterChart points={matched} xLabel={valueCol || "your signal"} yLabel="Polymarket Yes price / outcome" />
+            <ScatterChart points={matched} xLabel={`${valueCol || "your signal"}${unitLabel ? ` · ${unitLabel}` : ""}`} yLabel="Polymarket Yes price / outcome" />
           </div>
           <div className="card card-pad">
             <div style={{ fontWeight: 600, marginBottom: 10 }}>Pearson correlation</div>
@@ -207,6 +241,8 @@ export function ClientCorrelation() {
               </select>
             </label>
             {Object.keys(priors).length === 0 && <span className="label-sm">No pre-report prices cached yet: run <code>python scripts/fetch_priors.py</code></span>}
+            {unitGroups.length > 1 && !unitFilter && <span className="label-sm" style={{ color: "var(--bad, #e5484d)" }}>⚠ File mixes units ({unitGroups.join(", ")}). Pick one unit above before trusting the correlation.</span>}
+            {unitFilter === "Unrecognized" && <span className="label-sm" style={{ color: "var(--bad, #e5484d)" }}>⚠ These unit labels weren't recognised, so values are used as-is.</span>}
             {typeFilter === "Reported" && <span className="label-sm" style={{ color: "var(--bad, #e5484d)" }}>⚠ "Reported" values are only known after the event: that is look-ahead, not a forecast.</span>}
           </div>
           <ClientAnalysis obs={obs} hours={hours} />

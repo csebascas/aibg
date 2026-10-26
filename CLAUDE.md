@@ -51,7 +51,8 @@ Each time:
 1. Public data only (needs internet, sends no client info): `python scripts/fetch_markets.py` then `python scripts/fetch_priors.py` (add `--tickers AMD TSLA` or `--limit 200` to go faster; resumable).
 2. Ideally go offline now (turn off Wi-Fi), then `npm run dev` -> http://127.0.0.1:5173 -> **Client correlation** tab.
 3. Choose the file. Columns are auto-detected for the client's FactSet layout (`TICKER_SYMBOL`, `END_DATE`, `METRIC_VALUE`, `METRIC_NAME`, `METRIC_TYPE`); comma or tab separated. Otherwise pick columns by hand.
-4. Pick ONE metric and a *forecast-like* kind (Consensus/Estimate). Don't use "Reported": that is the answer known after the fact (the tab warns).
+4. Pick ONE unit (the `AF_METRIC_UNIT` column is parsed: `USD`/`RMB`/other 3-letter currencies with `$`/K/M/B/T, `%`, and counts like `COUNT (M)`, `Unit (000's)`, `Units`). Different scales of the same unit are converted to one scale; different currencies are never converted (no exchange rates); unrecognised labels are flagged. Add new unit spellings in `parseUnit` (`src/lib/clientSchema.ts`).
+   Pick ONE metric and a *forecast-like* kind (Consensus/Estimate). Don't use "Reported": that is the answer known after the fact (the tab warns).
 5. Read "Would the market have informed you better?":
    - **Brier score** = average squared miss between a probability and what happened (lower is better). **Skill** = improvement over always guessing the base rate. **AUC** = how well it ranks beats above misses (0.5 = coin flip).
    - **Market vs your signal (p)**: paired test, under 0.05 means the accuracy gap is unlikely to be luck.
