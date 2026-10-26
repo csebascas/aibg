@@ -3,6 +3,9 @@ import { HORIZONS, Pt, lastAtOrBefore, logit } from "../lib/rowStats";
 
 export type YMode = "prob" | "fit" | "logit";
 
+/** A moment the client's data is dated (start of that UTC day; time of day is unknown). */
+export interface ClientEvent { t: number; label: string; strong: boolean }
+
 const W = 900, H = 340, PAD_L = 52, PAD_B = 32, PAD_T = 14, PAD_R = 14;
 const plotW = W - PAD_L - PAD_R, plotH = H - PAD_T - PAD_B;
 
@@ -25,7 +28,7 @@ function niceTicks(lo: number, hi: number, n = 5): number[] {
  * x axis is UTC. The shaded band is the report day (release time within the day is not known).
  */
 export function MinuteChart({
-  points, view, onView, dayStart, yMode, showHorizons,
+  points, view, onView, dayStart, yMode, showHorizons, events = [],
 }: {
   points: Pt[];
   view: [number, number];
@@ -33,6 +36,7 @@ export function MinuteChart({
   dayStart: number;
   yMode: YMode;
   showHorizons: boolean;
+  events?: ClientEvent[];
 }) {
   const [hoverFrac, setHoverFrac] = useState<number | null>(null);
   const [brush, setBrush] = useState<[number, number] | null>(null);
@@ -109,6 +113,13 @@ export function MinuteChart({
             </g>
           ) : null;
         })}
+        {events.filter((ev) => ev.t >= t0 && ev.t <= t1).map((ev, i) => (
+          <g key={i}>
+            <line x1={X(ev.t)} x2={X(ev.t)} y1={PAD_T} y2={PAD_T + plotH} stroke="var(--client)" strokeWidth={ev.strong ? 2.2 : 1.2} strokeDasharray={ev.strong ? undefined : "1,3"} />
+            <path d={`M${X(ev.t)},${PAD_T + 2}l5,6l-5,6l-5,-6z`} fill="var(--client)"><title>{ev.label}</title></path>
+            {ev.strong && <text x={X(ev.t) + 8} y={PAD_T + 24} fontSize={10} fill="var(--client)" fontWeight={600}>Client data</text>}
+          </g>
+        ))}
         <path d={d} fill="none" stroke="var(--pm)" strokeWidth={1.6} />
         {visible.length > 0 && visible.length <= 400 && points.filter((p) => p.t >= t0 && p.t <= t1).map((p) => (
           <circle key={p.t} cx={X(p.t)} cy={Y(p.p)} r={2} fill="var(--pm)" />
@@ -138,6 +149,7 @@ export function MinuteChart({
       <div className="legend" aria-label="Chart color key">
         <span><i /> Blue line: Polymarket "Yes" price (the market's chance of a beat)</span>
         <span><i className="band" /> Gray band: report day, UTC (exact release time unknown)</span>
+        {events.length > 0 && <span><i className="client" /> Purple line ◆: the date the client's data is stamped (this row){events.some((e) => !e.strong) && <>; dotted = their other rows for this ticker</>}</span>}
         {showHorizons && <span><i className="dash" /> Dashed gray: 168 / 72 / 24 / 6 h before the report day</span>}
       </div>
       <div className="label-sm" style={{ minHeight: 18 }}>

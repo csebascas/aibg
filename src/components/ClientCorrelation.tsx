@@ -231,7 +231,7 @@ export function ClientCorrelation() {
       )}
       {headers.length > 0 && view === "row" && (
         <RowExplorer headers={headers} rows={rows} eligible={eligible} tickerCol={tickerCol} dateCol={dateCol} valueCol={valueCol}
-          byTicker={byTicker} tolerance={tolerance} hours={hours} />
+          byTicker={byTicker} tolerance={tolerance} hours={hours} priors={priors} />
       )}
       {view === "file" && (
         <>
