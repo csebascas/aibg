@@ -92,12 +92,20 @@ def load_meta(venue: str, cid: str) -> dict | None:
 
 
 def save_contract(meta: dict, raw: dict) -> dict:
-    """Write meta.json (keeping the store-managed day list) and raw.json."""
+    """
+    Write meta.json (keeping the store-managed day list) and raw.json. A contract already stored as resolved,
+    with every day complete, is final and left untouched: otherwise each re-fetch rewrites fetchedAt and the
+    venue's drifting fields, and sync_store.py re-uploads every contract.
+    """
     missing = [k for k in REQUIRED if k not in meta]
     if missing:
         raise ValueError(f"meta for {meta.get('id')} is missing {missing}")
     d = contract_dir(meta["venue"], meta["id"])
     old = load_meta(meta["venue"], meta["id"]) or {}
+    # ponytail: a settled contract is frozen once stored; delete its folder to force a refresh.
+    if (old.get("status") == "resolved" and old.get("days") and all(x["complete"] for x in old["days"])
+            and (d / "prices.parquet").exists()):
+        return old
     merged = {**meta, "days": old.get("days", [])}
     _refresh_totals(merged)
     write_json(d / "meta.json", merged)
@@ -184,4 +192,9 @@ if __name__ == "__main__":
     got = pq.read_table(contract_dir("kalshi", "TEST") / "prices.parquet").to_pydict()
     assert got == {"t": [172800], "p": [0.5], "bid": [0.4]}, got
     assert pq.read_schema(contract_dir("kalshi", "TEST") / "prices.parquet").field("t").type == pa.int32()
+    # Once stored as resolved with every day complete, a contract is not rewritten by later fetches.
+    save_contract(base | {"status": "resolved"}, {})
+    save_contract(base | {"status": "resolved", "title": "changed"}, {"changed": True})
+    assert load_meta("kalshi", "TEST")["title"] is None
+    assert read_json(contract_dir("kalshi", "TEST") / "raw.json") == {}
     print("contract_store self-check ok")
