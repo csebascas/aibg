@@ -324,7 +324,8 @@ table.grid { width: 100%; border-collapse: collapse; font-variant-numeric: tabul
 
 .cp-head { display: flex; align-items: center; gap: 14px; padding-bottom: 14px; border-bottom: 1px solid var(--grid); }
 .cp-badge {
-  flex: none; width: 52px; height: 52px; border-radius: 10px; color: #fff; display: grid; place-items: center;
+  flex: none; width: 52px; height: 52px; border-radius: 10px; display: grid; place-items: center;
+  background: var(--surface-2); color: var(--ink); border: 1px solid var(--border);
   font-weight: 700; letter-spacing: 0.02em;
 }
 .cp-titles { min-width: 0; }

@@ -37,7 +37,14 @@ export interface ContractSummary {
   nPoints: number;
   firstT: number | null;
   lastT: number | null;
-  trades: { n: number } | null;
+  /**
+   * Trade tape totals. Polymarket's `volume` equals `shares` (taker shares traded), not dollars;
+   * notionalUsd = sum of price x size = dollars actually paid. truncated = the API's offset cap cut the tape.
+   */
+  trades: { n: number; shares?: number; notionalUsd?: number; takerOnly?: boolean; truncated?: boolean; fetchedAt?: string } | null;
+  /** Kalshi only: which field reportDate was derived from, and any anomaly worth showing. */
+  reportDateSource?: string;
+  reportDateNote?: string | null;
 }
 
 export interface ContractMeta extends ContractSummary {

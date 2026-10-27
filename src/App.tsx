@@ -16,9 +16,9 @@ import { ContractPage } from "./components/ContractPage";
 const TABS = [
   { id: "sources", label: "Data sources", count: SOURCES.length, title: "Every Polymarket + Kalshi data source", blurb: "Sort and filter on what matters for the study: price at a given time (P1) and order flow / spreads (P2). Click a row for details, tick rows to compare." },
   { id: "timeline", label: "History coverage", title: "How far back each source goes", blurb: "Shaded bands are earnings seasons. More bands inside a bar means more reports to test on." },
-  { id: "contract-types", label: "Contract types", count: CONTRACT_TYPES.length, title: "Which contracts exist on each venue", blurb: "Mapped to the client's coverage list: earnings, acquisitions, product launches, and macro prints like CPI and PCE." },
+  { id: "contracts", label: "Contract types", count: CONTRACT_TYPES.length, title: "Which contracts exist on each venue", blurb: "Mapped to the client's coverage list: earnings, acquisitions, product launches, and macro prints like CPI and PCE." },
   { id: "markets", label: "Earnings markets", title: "Polymarket earnings markets", blurb: "Every 'will X beat EPS?' market, filterable by coverage group, outcome, EPS type and volume. Use it to size the usable sample." },
-  { id: "contracts", label: "Contracts", title: "Open any stored contract", blurb: "Pick a company, a contract series and a report date to see the price history the way the venue shows it: chance of Yes over time, the price before each report, the rules, and the trades. Reads the local contract store only." },
+  { id: "contract", label: "Contract page", title: "Open any stored contract", blurb: "Pick a company, a contract series and a report date to see the price history the way the venue shows it: chance of Yes over time, the price before each report, the rules, and the trades. Reads the local contract store only." },
   { id: "ticker", label: "Ticker lookup", title: "One ticker, every source", blurb: "Pull Polymarket and Kalshi free, plus whichever paid vendors have a key in .env, for a single company. Run scripts/fetch_ticker.py TICKER to cache a new one." },
   { id: "event", label: "Earnings deep dive", title: "One finalized report, every source, on a graph", blurb: "Picks the most recent RESOLVED earnings report (never an open one) and charts price/order flow around it from every source. Run scripts/fetch_event.py TICKER to cache a new one." },
   { id: "correlation", label: "Client correlation", title: "Correlate your own data against the market, privately", blurb: "Upload a CSV and see how it correlates with market prices/outcomes. The file is parsed entirely in your browser -- it is never sent anywhere." },
@@ -94,9 +94,9 @@ export default function App() {
         </div>
         {tab === "sources" && <SourcesTable />}
         {tab === "timeline" && <Timeline />}
-        {tab === "contract-types" && <ContractMatrix />}
+        {tab === "contracts" && <ContractMatrix />}
         {tab === "markets" && <MarketsExplorer />}
-        {tab === "contracts" && <ContractPage route={route} />}
+        {tab === "contract" && <ContractPage route={route} />}
         {tab === "ticker" && <TickerLookup />}
         {tab === "event" && <EventDeepDive />}
         {tab === "correlation" && <ClientCorrelation />}

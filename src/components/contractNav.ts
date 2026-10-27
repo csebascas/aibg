@@ -59,7 +59,7 @@ export function defaultMarket(ev: EventInfo): ContractSummary {
   return [...ev.markets].sort((a, b) => (b.volume ?? 0) - (a.volume ?? 0))[0];
 }
 
-/** What `#contracts` (no id) opens: first ticker, its Polymarket EPS series if present, latest event. */
+/** What `#contract` (no id) opens: first ticker, its Polymarket EPS series if present, latest event. */
 export function defaultSeries(list: SeriesInfo[]): SeriesInfo | undefined {
   return list.find((s) => s.venue === "polymarket" && s.kind === "eps-beat") ?? list[0];
 }
@@ -80,7 +80,7 @@ export function sortStrikes(markets: ContractSummary[]): ContractSummary[] {
 
 // ── route ──
 
-export const contractHash = (m: Pick<ContractSummary, "venue" | "id">) => `#contracts/${m.venue}/${encodeURIComponent(m.id)}`;
+export const contractHash = (m: Pick<ContractSummary, "venue" | "id">) => `#contract/${m.venue}/${encodeURIComponent(m.id)}`;
 
 export function parseRoute(route: string): { venue: Venue; id: string } | null {
   const i = route.indexOf("/");
@@ -146,3 +146,10 @@ export const dayStartOf = (reportDate: string | null): number | null => {
 };
 
 export const isHttp = (s: string | null | undefined): s is string => !!s && /^https?:\/\//i.test(s);
+
+/**
+ * What the buyer paid per share of the outcome they bought. Polymarket stores that directly; Kalshi stores the
+ * Yes price on every trade (see the docstring of scripts/fetch_kalshi_contracts.py), so a No purchase paid 1 - price.
+ */
+export const paidPrice = (venue: Venue, outcome: string, price: number): number =>
+  venue === "kalshi" && outcome.toLowerCase() === "no" ? 1 - price : price;

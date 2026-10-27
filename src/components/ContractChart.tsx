@@ -2,7 +2,7 @@ import { useId, useLayoutEffect, useMemo, useRef, useState } from "react";
 import { HORIZONS, Pt, lastAtOrBefore } from "../lib/rowStats";
 import type { Trade, Venue } from "../lib/contracts";
 import { Seg } from "./ui";
-import { VENUE_NAME, fmtDay, fmtMoney, fmtUtc, venueColor } from "./contractNav";
+import { VENUE_NAME, fmtDay, fmtMoney, fmtUtc, paidPrice, venueColor } from "./contractNav";
 
 export type Range = "1H" | "6H" | "1D" | "1W" | "1M" | "ALL";
 export const RANGES: Range[] = ["1H", "6H", "1D", "1W", "1M", "ALL"];
@@ -41,7 +41,7 @@ function niceTicks(lo: number, hi: number, n: number): number[] {
   return out;
 }
 
-const TSTEPS = [60, 300, 900, 1800, 3600, 3 * 3600, 6 * 3600, 12 * 3600, 86400, 2 * 86400, 7 * 86400, 14 * 86400, 30 * 86400, 90 * 86400];
+const TSTEPS = [60, 300, 900, 1800, 3600, 3 * 3600, 6 * 3600, 12 * 3600, 86400, 2 * 86400, 3 * 86400, 7 * 86400, 14 * 86400, 30 * 86400, 90 * 86400];
 function timeTicks(t0: number, t1: number, maxN: number) {
   const span = t1 - t0;
   const step = TSTEPS.find((s) => span / s <= maxN) ?? TSTEPS[TSTEPS.length - 1];
@@ -95,14 +95,17 @@ function windowOf<T extends { t: number }>(rows: T[], t0: number, t1: number): {
 const fmtPrice = (p: number) => `${(p * 100).toFixed(1).replace(/\.0$/, "")}%`;
 
 export function ContractChart({
-  points, bands, trades, venue, dayStart, view, range, onRange, onZoom,
+  points, bands, trades, venue, dayStart, dataEnd, view, range, onRange, onZoom,
 }: {
+  /** Yes price per minute that has one (ascending). On Kalshi, minutes with no trade have none. */
   points: Pt[];
   bands: Band[];
   trades: Trade[];
   venue: Venue;
   /** 00:00 UTC of the report day (unix s), null when the contract has no report date. */
   dayStart: number | null;
+  /** Time of the last stored minute (any row); the line holds its last price up to here. */
+  dataEnd: number;
   view: [number, number];
   /** null while a drag-zoom is active */
   range: Range | null;
@@ -124,14 +127,14 @@ export function ContractChart({
   const [t0, t1] = view;
   const span = Math.max(1, t1 - t0);
   const X = (t: number) => PAD_L + ((t - t0) / span) * plotW;
-  const lastT = points.length ? points[points.length - 1].t : null;
+  const lastT = dataEnd;
 
   const win = useMemo(() => windowOf(points, t0, t1), [points, t0, t1]);
   const bandWin = useMemo(() => windowOf(bands, t0, t1), [bands, t0, t1]);
 
   // y range
   let lo = 0, hi = 1;
-  if (yMode === "fit" && win.rows.length) {
+  if (yMode === "fit" && (win.rows.length || bandWin.rows.length)) {
     const vs = win.rows.map((r) => r.p);
     for (const b of bandWin.rows) vs.push(b.bid, b.ask);
     lo = Math.min(...vs); hi = Math.max(...vs);
@@ -150,7 +153,7 @@ export function ContractChart({
       const x = (PAD_L + ((pt.t - t0) / span) * plotW).toFixed(1), y = (PAD_T + (1 - (pt.p - lo) / (hi - lo)) * plotH).toFixed(1);
       d += i === 0 ? `M${x},${y}` : `H${x}V${y}`;
     });
-    const end = Math.min(t1, lastT ?? t1);
+    const end = Math.min(t1, lastT);
     return d + `H${(PAD_L + ((end - t0) / span) * plotW).toFixed(1)}`;
   }, [win, t0, t1, span, plotW, plotH, lo, hi, lastT, w]);
 
@@ -176,7 +179,7 @@ export function ContractChart({
     return d + `H${x(rows[0].t)}Z`;
   }, [bandWin, t0, t1, span, plotW, plotH, lo, hi, w]);
 
-  const maxN = Math.max(2, Math.floor(plotW / 84));
+  const maxN = Math.max(2, Math.floor(plotW / 70));
   const { step, ticks } = timeTicks(t0, t1, maxN);
   const withYear = span > 300 * 86400;
 
@@ -202,7 +205,7 @@ export function ContractChart({
     return r;
   });
 
-  const dot = lastT !== null && lastT >= t0 && lastT <= t1 ? { x: X(lastT), y: Y(points[points.length - 1].p) } : null;
+  const dot = points.length && lastT >= t0 && lastT <= t1 ? { x: X(lastT), y: Y(points[points.length - 1].p) } : null;
   const halo = { paintOrder: "stroke", stroke: "var(--surface)", strokeWidth: 3 } as const;
   const showBand = bandWin.rows.length > 0;
 
@@ -289,7 +292,7 @@ export function ContractChart({
                 {hoverBand && <div className="cp-tip-s">Best bid <b>{fmtPrice(hoverBand.bid)}</b> · best ask <b>{fmtPrice(hoverBand.ask)}</b></div>}
               </div>
             )}
-            <VolumeStrip trades={trades} t0={t0} t1={t1} span={span} w={w} plotW={plotW} color={color} hoverX={hoverX} X={X} />
+            <VolumeStrip venue={venue} trades={trades} t0={t0} t1={t1} span={span} w={w} plotW={plotW} color={color} hoverX={hoverX} X={X} />
           </>
         )}
       </div>
@@ -310,11 +313,11 @@ export function ContractChart({
       </div>
 
       <div className="legend" aria-label="Chart color key">
-        <span><i className={`line-${venue}`} /> {VENUE_NAME[venue]} Yes price (a step line: each price holds until the next one)</span>
+        {points.length > 0 && <span><i className={`line-${venue}`} /> {VENUE_NAME[venue]} Yes price (a step line: each price holds until the next one{bands.length > 0 ? "; minutes with no trade have no price" : ""})</span>}
         {dot && <span><i className={`dot dot-${venue}`} /> Dot: last stored price</span>}
         {dayStart !== null && <span><i className="band" /> Gray band: report day, UTC (release time within the day is not stored)</span>}
         {markers.length > 0 && <span><i className="dash" /> Dashed gray: 168 / 72 / 24 / 6 h before the report day</span>}
-        {showBand && <span><i className="bidask" /> Light orange band: best bid to best ask (what you could actually trade at)</span>}
+        {showBand && <span><i className="bidask" /> Light orange band: best bid (highest buy offer) to best ask (lowest sell offer), i.e. what you could actually trade at</span>}
       </div>
       <div className="label-sm cp-caption">
         {fmtUtc(t0)} to {fmtUtc(t1)} · {win.inside.toLocaleString()} price points in view · drag across the chart to zoom, double-click to reset · all times are UTC
@@ -324,8 +327,8 @@ export function ContractChart({
 }
 
 /** Dollars traded per time bucket, on the same x scale as the chart above. */
-function VolumeStrip({ trades, t0, t1, span, w, plotW, color, hoverX, X }: {
-  trades: Trade[]; t0: number; t1: number; span: number; w: number; plotW: number; color: string; hoverX: number | null; X: (t: number) => number;
+function VolumeStrip({ venue, trades, t0, t1, span, w, plotW, color, hoverX, X }: {
+  venue: Venue; trades: Trade[]; t0: number; t1: number; span: number; w: number; plotW: number; color: string; hoverX: number | null; X: (t: number) => number;
 }) {
   const hours = Math.max(1, Math.ceil(span / 3600 / 200));
   const buckets = useMemo(() => {
@@ -333,18 +336,18 @@ function VolumeStrip({ trades, t0, t1, span, w, plotW, color, hoverX, X }: {
     for (const tr of trades) {
       if (tr.t < t0 || tr.t > t1) continue;
       const k = Math.floor(tr.t / sec) * sec, o = m.get(k) ?? { usd: 0, n: 0 };
-      o.usd += tr.price * tr.size; o.n++;
+      o.usd += paidPrice(venue, tr.outcome, tr.price) * tr.size; o.n++;
       m.set(k, o);
     }
     return [...m.entries()].map(([t, v]) => ({ t, ...v }));
-  }, [trades, t0, t1, hours]);
+  }, [venue, trades, t0, t1, hours]);
   if (!trades.length) return null;
   const H = 46, top = 16, max = Math.max(1e-9, ...buckets.map((b) => b.usd));
   const sec = hours * 3600;
   return (
     <svg className="cp-strip" width={w} height={H} viewBox={`0 0 ${w} ${H}`} role="img" aria-label="Dollars traded per time bucket">
       <text x={PAD_L} y={11} fontSize={10.5} fill="var(--muted)">
-        {buckets.length ? `Traded per ${hours === 1 ? "hour" : `${hours} hours`} (size × price, $) · tallest bar ${fmtMoney(max)}` : "No trades in this window"}
+        {buckets.length ? `Traded per ${hours === 1 ? "hour" : `${hours} hours`} (size × price paid, $) · tallest bar ${fmtMoney(max)}` : "No trades in this window"}
       </text>
       <line x1={PAD_L} x2={PAD_L + plotW} y1={H - 1} y2={H - 1} stroke="var(--axis)" />
       {buckets.map((b) => {

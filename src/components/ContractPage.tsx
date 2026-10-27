@@ -4,7 +4,7 @@ import { Pt, lastAtOrBefore, rowStats } from "../lib/rowStats";
 import { Band, ContractChart, Range, viewFor } from "./ContractChart";
 import {
   EventInfo, SeriesInfo, VENUE_NAME, contractHash, dayStartOf, defaultContract, defaultMarket, fmtDay, fmtDuration, fmtMoney, fmtNum,
-  fmtPct, fmtUtc, isHttp, marketLabel, parseRoute, seriesOfTicker, sortStrikes, tickersOf, venueColor,
+  fmtPct, fmtUtc, isHttp, marketLabel, paidPrice, parseRoute, seriesOfTicker, sortStrikes, tickersOf, venueColor,
 } from "./contractNav";
 
 // ── tiny async hook: key = what is loaded; null = nothing to load yet ──
@@ -44,10 +44,9 @@ function Glyph({ status, outcome, kind }: { status: string; outcome: "yes" | "no
   return <span className="flag-open" title={status === "open" ? "Open" : "Not resolved"}><span aria-hidden>○</span> {status === "resolved" ? "Resolved" : "Open"}</span>;
 }
 
+/** Neutral on purpose: in this repo blue = Polymarket and orange = Kalshi, so a company badge takes neither. */
 function Badge({ ticker }: { ticker: string }) {
-  let h = 0;
-  for (const c of ticker) h = (h * 31 + c.charCodeAt(0)) % 360;
-  return <div className="cp-badge" style={{ background: `hsl(${h} 52% 36%)`, fontSize: ticker.length > 4 ? 12 : 14 }} aria-hidden>{ticker}</div>;
+  return <div className="cp-badge" style={{ fontSize: ticker.length > 4 ? 12 : 14 }} aria-hidden>{ticker}</div>;
 }
 
 function Fact({ k, v, hint, sub }: { k: string; v: ReactNode; hint: string; sub?: ReactNode }) {
@@ -299,18 +298,21 @@ function ContractView({ summary, event, chips }: { summary: ContractSummary; eve
   const resolved = s.status === "resolved";
   const link = isHttp(s.url) ? s.url : null;
 
-  const firstT = points.length ? points[0].t : null, lastT = points.length ? points[points.length - 1].t : null;
+  // the stored span covers every minute row, including Kalshi minutes that only have a bid/ask
+  const rows = minQ.data ?? [];
+  const firstT = rows.length ? rows[0].t : null, lastT = rows.length ? rows[rows.length - 1].t : null;
   const view = firstT !== null && lastT !== null ? (zoom ?? viewFor(range, firstT, lastT)) : null;
 
   // headline number and its change over the visible window
   const head = (() => {
-    if (!points.length || !view) return null;
+    if (!rows.length || !view) return null;
     const preReport = resolved && dayStart !== null; // a settled market ends at ~0% or ~100%, which says nothing: show the pre-report price
     const endT = preReport ? dayStart! : lastT!;
     const endPt = lastAtOrBefore(points, endT);
     const winEnd = Math.min(view[1], endT);
     const startPt = lastAtOrBefore(points, view[0]) ?? points[0];
-    const change = endPt && winEnd > view[0] ? (lastAtOrBefore(points, winEnd)!.p - startPt.p) * 100 : null;
+    const winEndPt = lastAtOrBefore(points, winEnd);
+    const change = endPt && startPt && winEndPt && winEnd > view[0] ? (winEndPt.p - startPt.p) * 100 : null;
     const words = zoom ? "in the zoomed window" : view[0] <= firstT! ? "since the first stored price" : CHANGE_WORDS[range as Exclude<Range, "ALL">];
     return { price: endPt?.p ?? null, asOf: endPt?.t ?? null, preReport, change, words };
   })();
@@ -327,7 +329,7 @@ function ContractView({ summary, event, chips }: { summary: ContractSummary; eve
             <h3 className="cp-title">{s.title}</h3>
             <div className="cp-subline">
               <span className={`venue-dot ${VENUE_NAME[s.venue]}`} />{VENUE_NAME[s.venue]} · {s.seriesTitle}
-              {s.reportDate && <> · report date {s.reportDate}</>}
+              {s.reportDate && <> · report date {s.reportDate}{dateSourceOf(s).reportDateSource === "close_time" && " (from close time)"}</>}
               {link && <> · <a href={link} target="_blank" rel="noreferrer">View on {VENUE_NAME[s.venue]} ↗</a></>}
             </div>
           </div>
@@ -338,7 +340,7 @@ function ContractView({ summary, event, chips }: { summary: ContractSummary; eve
           <div className="cp-msg"><b>Could not load this contract.</b> <span className="label-sm">{metaQ.error}</span><div style={{ marginTop: 8 }}><button className="btn" onClick={metaQ.reload}>Try again</button></div></div>
         ) : !meta || minQ.loading ? (
           <div className="cp-msg label-sm">{minQ.error ? <>Could not load the minute prices: {minQ.error} <button className="btn" onClick={minQ.reload}>Try again</button></> : "Loading prices…"}</div>
-        ) : !points.length || !view || !head ? (
+        ) : !rows.length || !view || !head ? (
           <div className="cp-msg">
             <b>No minute prices are stored for this contract.</b>
             <div className="label-sm" style={{ marginTop: 4 }}>The fetch found no price history (a market that never traded, or only the last price: {fmtPct(s.lastPrice, 1)}). Re-run the fetch script to try again.</div>
@@ -346,7 +348,7 @@ function ContractView({ summary, event, chips }: { summary: ContractSummary; eve
         ) : (
           <>
             <div className="cp-price">
-              <span className="cp-big" style={{ color }}>{fmtPct(head.price)} chance</span>
+              <span className="cp-big" style={{ color }}>{fmtPct(head.price ?? s.lastPrice)} chance</span>
               {head.change !== null && (
                 <span className={`cp-delta ${Math.abs(head.change) < 0.05 ? "flat" : head.change > 0 ? "up" : "down"}`} title="pts = percentage points: a move from 55% to 80% is 25 pts">
                   {Math.abs(head.change) < 0.05 ? "–" : head.change > 0 ? "▲" : "▼"} {Math.abs(head.change) >= 1 ? Math.round(Math.abs(head.change)) : Math.abs(head.change).toFixed(1)} pts
@@ -356,12 +358,14 @@ function ContractView({ summary, event, chips }: { summary: ContractSummary; eve
               <span className="cp-status"><Outcome status={s.status} outcome={s.outcome} kind={s.kind} /></span>
             </div>
             <div className="label-sm cp-cap">
-              {head.preReport
+              {head.price === null
+                ? <>No trade has a stored price yet, so this is the venue&rsquo;s last price ({fmtUtc(s.fetchedAt)}). The light band shows the best bid and ask.</>
+                : head.preReport
                 ? <>Last price before the report day started ({fmtUtc(dayStart)}); seen at {fmtUtc(head.asOf)}. The market has since settled, so its final price is not shown here.</>
                 : <>Last stored price, {fmtUtc(head.asOf)}.</>}
               {" "}A &ldquo;Yes&rdquo; share pays $1 if this happens, so a price of 80¢ is the market&rsquo;s 80% guess.
             </div>
-            <ContractChart points={points} bands={bands} trades={tradeQ.data ?? []} venue={s.venue} dayStart={dayStart} view={view}
+            <ContractChart points={points} bands={bands} trades={tradeQ.data ?? []} venue={s.venue} dayStart={dayStart} dataEnd={lastT!} view={view}
               range={zoom ? null : range} onRange={(r) => { setZoom(null); setRange(r); }} onZoom={setZoom} />
           </>
         )}
@@ -410,6 +414,8 @@ function ContractView({ summary, event, chips }: { summary: ContractSummary; eve
 /** Extra fields the Polymarket fetcher keeps on `trades` (the shared type only declares `n`). */
 interface TapeInfo { n: number; takerOnly?: boolean; truncated?: boolean; shares?: number; notionalUsd?: number }
 const tapeOf = (m: ContractSummary) => (m.trades ?? null) as TapeInfo | null;
+/** Where the Kalshi fetcher got the report date (it is not always the real release date). */
+const dateSourceOf = (m: ContractSummary) => m as unknown as { reportDateSource?: string | null; reportDateNote?: string | null };
 
 function About({ meta }: { meta: ContractMeta }) {
   const usd = meta.volumeUnit === "usd";
@@ -424,7 +430,10 @@ function About({ meta }: { meta: ContractMeta }) {
       <h4 className="cp-h">About this contract</h4>
       <div className="cp-facts">
         <Fact k="Report date (UTC)" v={meta.reportDate ?? "n/a"}
-          hint={meta.reportDate ? `Covers roughly ${periodGuess(meta.reportDate)} results (a guess: assumes the fiscal year is the calendar year, which is not true for every company). The release time inside the day is not stored.` : "This contract is not tied to one earnings date."} />
+          sub={dateSourceOf(meta).reportDateSource ? <>source: {dateSourceOf(meta).reportDateSource!.replace(/_/g, " ")}{dateSourceOf(meta).reportDateNote ? ` · ${dateSourceOf(meta).reportDateNote}` : ""}</> : undefined}
+          hint={meta.reportDate
+            ? `Covers roughly ${periodGuess(meta.reportDate)} results (a guess: assumes the fiscal year is the calendar year, which is not true for every company). The release time inside the day is not stored.${dateSourceOf(meta).reportDateSource === "close_time" ? " This date comes from when trading closed, so it only approximates the real release date." : ""}`
+            : "This contract is not tied to one earnings date."} />
         <Fact k={eps ? "Strike: consensus EPS" : "Strike / line"} v={eps && meta.strike !== null ? `$${meta.strike.toFixed(2)}` : meta.strikeLabel ?? (meta.strike !== null ? fmtNum(meta.strike) : "n/a")}
           hint={eps ? "Analysts' average forecast of earnings per share (profit divided by shares). Yes means the company beat it; the exact wording is under Rules." : "The threshold or word this question is about. Yes if it is met; the exact wording is under Rules."} />
         <Fact k="Status" v={<Outcome status={meta.status} outcome={meta.outcome} kind={meta.kind} />}
@@ -461,7 +470,7 @@ function TradesCard({ meta, trades, loading, error, reload }: { meta: ContractMe
   return (
     <section className="card card-pad">
       <h4 className="cp-h">Trades</h4>
-      <p className="cp-p">The most recent trades first (times UTC). Price is per share of the outcome named in the Outcome column; notional is size × price in dollars.{tape?.takerOnly && " The stored tape lists one row per trade, from the side that took the order."}</p>
+      <p className="cp-p">The most recent trades first (times UTC). Price paid is per share of the outcome named in the Outcome column (a share pays $1 if that outcome happens); notional is size × price paid, in dollars.{meta.venue === "kalshi" && " Kalshi stores the Yes price on every trade, so for a No purchase this table shows 1 − Yes price."}{tape?.takerOnly && " The stored tape lists one row per trade, from the side that took the order."}</p>
       {tape?.truncated && <div className="callout"><b>Cut off.</b> The fetch stopped before reaching the oldest trades, so this list and the volume strip under the chart are incomplete.</div>}
       {error ? <div className="cp-msg"><b>Could not load trades.</b> <span className="label-sm">{error}</span> <button className="btn" onClick={reload}>Try again</button></div>
         : loading ? <div className="label-sm">Loading trades…</div>
@@ -470,12 +479,12 @@ function TradesCard({ meta, trades, loading, error, reload }: { meta: ContractMe
           <>
             <div className="table-wrap">
               <table className="grid cp-trades">
-                <thead><tr><th>Time (UTC)</th><th>Side</th><th>Outcome</th><th className="num">Price</th><th className="num">Size</th><th className="num">Notional</th></tr></thead>
+                <thead><tr><th>Time (UTC)</th><th>Side</th><th>Outcome</th><th className="num" title="Paid per share of the outcome bought">Price paid</th><th className="num">Size</th><th className="num">Notional</th></tr></thead>
                 <tbody>
                   {sorted.slice(0, shown).map((t, i) => (
                     <tr key={`${t.t}-${t.tx ?? i}-${i}`}>
                       <td>{fmtUtc(t.t)}</td><td>{t.side}</td><td>{t.outcome}</td>
-                      <td className="num">{fmtPct(t.price, 1)}</td><td className="num">{fmtNum(t.size, 2)}</td><td className="num">{fmtMoney(t.price * t.size)}</td>
+                      <td className="num">{fmtPct(paidPrice(meta.venue, t.outcome, t.price), 1)}</td><td className="num">{fmtNum(t.size, 2)}</td><td className="num">{fmtMoney(paidPrice(meta.venue, t.outcome, t.price) * t.size)}</td>
                     </tr>
                   ))}
                 </tbody>
