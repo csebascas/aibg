@@ -80,7 +80,7 @@ src/
   data/sources.ts        every data source (single source of truth for the table, timeline, planner)
   data/contracts.ts      contract types x venue coverage (yes / not-found / unchecked)
   data/findings.ts       things we verified, with proof links
-  data/sectors.ts        DRAFT ticker -> client coverage group map (confirm with client)
+  data/sectors.ts        DRAFT sector map: every Polymarket earnings ticker -> sector -> client coverage group (confirm with client); drives the Contract page sector picker
   data/sampleMarkets.ts  ~25 hand-checked markets shown before fetch_markets.py is run
   lib/rowStats.ts        per-report stats from 1-min prices: price at 168/72/24/6h, drift, coverage, Brier/log loss
   components/RowExplorer.tsx + MinuteChart.tsx   row-by-row view and the zoomable minute chart

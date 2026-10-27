@@ -305,6 +305,8 @@ table.grid { width: 100%; border-collapse: collapse; font-variant-numeric: tabul
 .cp-picker { display: flex; flex-wrap: wrap; align-items: center; gap: 10px 20px; padding: 10px 14px; }
 .cp-pick { display: inline-flex; align-items: center; gap: 8px; }
 .cp-series { display: flex; flex-wrap: wrap; align-items: center; gap: 6px 8px; }
+.cp-unfetched { flex-basis: 100%; margin: 0; line-height: 1.5; }
+.cp-unfetched code { overflow-wrap: anywhere; }
 .cp-pill {
   display: inline-flex; align-items: center; padding: 4px 10px; border-radius: 999px; color: var(--ink-2);
   border: 1px solid var(--border); background: var(--surface); font-size: 13px;

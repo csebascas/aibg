@@ -1,5 +1,6 @@
 import { ReactNode, useEffect, useMemo, useRef, useState } from "react";
 import { ContractMeta, ContractSummary, loadIndex, loadMeta, loadMinutes, periodGuess } from "../lib/contracts";
+import { COVERAGE_GROUPS, SECTORS, UNASSIGNED, sectorFor } from "../data/sectors";
 import { Pt, lastAtOrBefore, rowStats } from "../lib/rowStats";
 import { Band, ContractChart, Range, viewFor } from "./ContractChart";
 import {
@@ -87,7 +88,12 @@ function Browser({ index, route }: { index: ContractSummary[]; route: string }) 
   const parsed = parseRoute(route);
   const selected = parsed ? index.find((m) => m.venue === parsed.venue && m.id === parsed.id) : undefined;
   const current = selected ?? (parsed ? undefined : defaultContract(index));
-  const tickers = useMemo(() => tickersOf(index), [index]);
+  // fetched tickers per sector (src/data/sectors.ts); a fetched ticker missing from the map goes under Unassigned
+  const bySector = useMemo(() => {
+    const m = new Map<string, string[]>();
+    for (const t of tickersOf(index)) m.set(sectorFor(t), [...(m.get(sectorFor(t)) ?? []), t]);
+    return m;
+  }, [index]);
 
   if (!current) {
     const d = defaultContract(index);
@@ -108,14 +114,34 @@ function Browser({ index, route }: { index: ContractSummary[]; route: string }) 
   const strikes = ev.markets.length > 1 ? sortStrikes(ev.markets) : [];
   const related = current.venue === "polymarket" && current.kind === "eps-beat" ? relatedKalshi(index, current) : [];
   const hasAside = strikes.length > 0 || related.length > 0;
+  const sector = sectorFor(current.ticker);
+  const inSector = bySector.get(sector) ?? [];
+  const notFetched = (SECTORS.find((s) => s.name === sector)?.tickers ?? []).filter((t) => !inSector.includes(t));
+  const openSector = (name: string) => { const d = defaultContract(index, bySector.get(name)?.[0]); if (d) go(d); };
 
   return (
     <div className="cp">
       <div className="cp-picker card">
         <label className="cp-pick">
+          <span className="label-sm">Sector</span>
+          <select className="sel" value={sector} onChange={(e) => openSector(e.target.value)} aria-label="Sector">
+            {COVERAGE_GROUPS.filter((g) => g !== "Unassigned").map((g) => (
+              <optgroup key={g} label={g}>
+                {SECTORS.filter((s) => s.group === g).map((s) => {
+                  const n = bySector.get(s.name)?.length ?? 0;
+                  return <option key={s.name} value={s.name} disabled={!n}>{s.name} ({n ? `${n} of ${s.tickers.length} fetched` : "none fetched yet"})</option>;
+                })}
+              </optgroup>
+            ))}
+            {bySector.has(UNASSIGNED) && (
+              <optgroup label="Not in the sector map"><option value={UNASSIGNED}>{UNASSIGNED} ({bySector.get(UNASSIGNED)!.length} fetched)</option></optgroup>
+            )}
+          </select>
+        </label>
+        <label className="cp-pick">
           <span className="label-sm">Company</span>
           <select className="sel" value={current.ticker} onChange={(e) => { const d = defaultContract(index, e.target.value); if (d) go(d); }} aria-label="Company ticker">
-            {tickers.map((t) => <option key={t} value={t}>{t}</option>)}
+            {inSector.map((t) => <option key={t} value={t}>{t}</option>)}
           </select>
         </label>
         <div className="cp-series" role="group" aria-label="Contract series">
@@ -132,6 +158,12 @@ function Browser({ index, route }: { index: ContractSummary[]; route: string }) 
             );
           })}
         </div>
+        {notFetched.length > 0 && (
+          <p className="cp-unfetched label-sm">
+            {notFetched.length} more {sector} {notFetched.length === 1 ? "company has" : "companies have"} Polymarket earnings contracts but {notFetched.length === 1 ? "is" : "are"} not fetched yet: {notFetched.join(", ")}.
+            {" "}Fetch them with <code>python scripts/fetch_contracts.py --ticker {notFetched.join(" ")}</code>
+          </p>
+        )}
       </div>
 
       <div className={`cp-grid${hasAside ? "" : " no-aside"}`}>
