@@ -1,10 +1,11 @@
 """
 Pull the FULL record of every Kalshi contract tied to one company's earnings, across all quarters, into the
-local contract store (scripts/contract_store.py): metadata, 1-minute candles with bid/ask, and the trade tape.
+local contract store (scripts/contract_store.py): metadata and 1-minute candles with bid/ask and volume. No trade
+tape: the candles' per-minute volume plus the market's volume field cover what the study needs.
 
     python scripts/fetch_kalshi_contracts.py --ticker HOOD --dry-run      # list what exists, write nothing
     python scripts/fetch_kalshi_contracts.py --ticker HOOD                # everything for Robinhood
-    python scripts/fetch_kalshi_contracts.py --ticker HOOD --max-markets 5 --no-trades     # quick test
+    python scripts/fetch_kalshi_contracts.py --ticker HOOD --max-markets 5                 # quick test
     python scripts/fetch_kalshi_contracts.py --ticker AMD --series KXEARNINGSMENTIONAMD    # any series, any company
     python scripts/fetch_kalshi_contracts.py --ticker HOOD --since 2025-10-01
 
@@ -13,8 +14,7 @@ asks for the days that were missing or still in progress. Only public series/mar
 leave the machine; no client data is involved. No key is needed.
 
 Writes (git-ignored), see contract_store.py for the layout:
-  public/data/contracts/kalshi/<MARKET_TICKER>/{meta.json, raw.json, trades.json, 1m/<day>.json}
-  data/contracts/kalshi/<MARKET_TICKER>/{prices_1m.parquet, trades.parquet}
+  public/data/contracts/kalshi/<MARKET_TICKER>/{meta.json, raw.json, prices.parquet}
   public/data/contracts/index.json   (rebuilt at the end; also lists Polymarket contracts)
 
 What Kalshi has for a company (there are NO EPS beat/miss markets on Kalshi):
@@ -31,9 +31,7 @@ Endpoints (https://api.elections.kalshi.com/trade-api/v2), all public GETs:
                                             10,000 candles across all tickers, so 6 markets x 1 day per request
   /historical/markets/{m}/candlesticks      same as the single live path for markets settled before the cutoff
                                             (no batch version exists)
-  /markets/trades  /historical/trades       trade tape; a market that was open when the cutoff was drawn has trades
-                                            on BOTH, so both are read and merged by trade_id
-  /historical/cutoff                        market_settled_ts and trades_created_ts decide live vs historical
+  /historical/cutoff                        market_settled_ts decides live vs historical
 Rate limit: Kalshi answers HTTP 429 beyond roughly 1-2 requests per second and keeps refusing for a while after a
 burst, so the script spaces requests (--sleep), cools down on every 429 and widens the gap, then recovers slowly.
 A first full pull of HOOD is a few thousand requests (tens of minutes); later runs only ask for missing days.
@@ -43,8 +41,6 @@ is normalised to 0-1 floats and contract counts here.
 Minute data: only minutes Kalshi returned a candle for are stored (a candle exists when something traded or the
 quote changed), so a quiet market has few rows. p = trade close (null if no trade that minute), bid / ask = best
 Yes bid / ask at the end of the minute, vol = contracts traded, oi = open interest.
-Trades: price is always the YES price (0-1); outcome is the side the taker bought ("No" taker at 2c shows
-price 0.98, outcome "No"); side is always "BUY"; tx is Kalshi's trade_id; size can be fractional.
 
 reportDate = calendar date (US/Eastern) of the earnings release / call. For these US after-close releases that is
 also the UTC date of the release itself, but NOT of the call's end time (calls end after 00:00 UTC in winter).
@@ -421,7 +417,7 @@ def build_meta(p: dict, company: str) -> tuple[dict, dict]:
     return meta, {"series": series, "event": ev, "market": m}
 
 
-# ----------------------------------------------------------------------------- minute candles and trades
+# ----------------------------------------------------------------------------- minute candles
 class Route:
     """Which endpoint family serves one market. Starts from the cutoff rule and flips if the other one answers."""
 
@@ -433,7 +429,6 @@ class Route:
             self.hist = settled < c
         else:
             self.hist = sources == ["historical"]
-        self.trades_cutoff = ts_of(cutoff.get("trades_created_ts"))
 
 
 def candles(api: Api, m: dict, v: Route, a: int, b: int) -> list:
@@ -544,45 +539,11 @@ def prefetch_live(api: Api, company: str, plans: list[dict], now: int) -> None:
                 pre["days"] += 1
 
 
-def trade_row(tr: dict):
-    side = (tr.get("taker_side") or "").lower()
-    return (ts_of(tr["created_time"]), tr["created_time"], dollars(tr, "yes_price"), qty(tr, "count"),
-            "BUY", {"yes": "Yes", "no": "No"}.get(side), tr.get("trade_id"))
-
-
-def pull_trades(api: Api, m: dict, v: Route, opened: int) -> dict:
-    """Trade tape merged by trade_id. Settled before the cutoff: /historical/trades has all of it. Otherwise
-    /markets/trades, plus /historical/trades if the market was already open when the trade cutoff was drawn
-    (those markets have trades on both)."""
-    if v.hist:
-        paths = ["/historical/trades"]
-    else:
-        paths = ["/markets/trades"]
-        if v.trades_cutoff is None or opened < v.trades_cutoff:
-            paths.append("/historical/trades")
-    seen: dict[str, tuple] = {}
-
-    def read(path):
-        for tr in api.pages(path, "trades", ticker=m["ticker"], limit=1000):
-            seen.setdefault(tr.get("trade_id") or f"{tr['created_time']}-{len(seen)}", trade_row(tr))
-
-    for path in paths:
-        read(path)
-    if not seen and (qty(m, "volume") or 0) > 0:  # volume but no trades: ask the endpoint we skipped
-        for path in ("/markets/trades", "/historical/trades"):
-            if path not in paths:
-                read(path)
-    rows = sorted(seen.values(), key=lambda r: (r[1], r[6] or ""))
-    return {"t": [r[0] for r in rows], "price": [r[2] for r in rows], "size": [r[3] for r in rows],
-            "side": [r[4] for r in rows], "outcome": [r[5] for r in rows], "tx": [r[6] for r in rows]}
-
-
 # ----------------------------------------------------------------------------- one contract
-def process(api: Api, p: dict, company: str, args, now: int) -> dict:
+def process(api: Api, p: dict, company: str, now: int) -> dict:
     m = p["market"]
     tid = m["ticker"]
     req0 = api.n
-    old = p["prev"]  # meta as it was BEFORE this run (prefetch_live() may already have rewritten the file)
     meta, raw = build_meta(p, company)
     cs.save_contract(meta, raw)
     v = p["route"]
@@ -591,18 +552,6 @@ def process(api: Api, p: dict, company: str, args, now: int) -> dict:
     new, n_days = pull_minutes(api, m, v, opened, end)
     pre = p.get("pre") or {"n": 0, "ba": 0, "days": 0}
 
-    trades_note = "skipped (--no-trades)"
-    if not args.no_trades:
-        # a market that already ended when its trades were last fetched cannot have new ones
-        if old.get("trades") is not None and old.get("status") in ("resolved", "closed"):
-            trades_note = f"{old['trades']['n']} (kept)"
-        else:
-            tr = pull_trades(api, m, v, opened)
-            cs.write_trades(VENUE, tid, tr)
-            traded = sum(x or 0 for x in tr["size"])
-            trades_note = f"{len(tr['t'])} (size {traded:,.0f} vs market volume {meta['volume']:,.0f})"
-    cs.compact_parquet(VENUE, tid)
-
     stored = cs.load_meta(VENUE, tid)
     n = len(new["t"]) + pre["n"]
     ba = pre["ba"] + sum(1 for b, a in zip(new["bid"], new["ask"]) if b is not None and a is not None)
@@ -610,7 +559,7 @@ def process(api: Api, p: dict, company: str, args, now: int) -> dict:
     batched = f", {pre['days']} via batch" if pre["days"] else ""
     return {"id": tid, "points": stored["nPoints"], "new": n, "ba": ba, "days": days, "req": api.n - req0,
             "line": f"{meta['status']}{'/' + meta['outcome'] if meta['outcome'] else ''} | {stored['nPoints']} pts "
-                    f"(+{n} new, bid&ask {ba}/{n}, {days} days asked{batched}) | trades {trades_note} | {api.n - req0} req"}
+                    f"(+{n} new, bid&ask {ba}/{n}, {days} days asked{batched}) | vol {meta['volume']:,.0f} | {api.n - req0} req"}
 
 
 # ----------------------------------------------------------------------------- CLI
@@ -638,7 +587,6 @@ def main():
     ap.add_argument("--series", nargs="+", help="Kalshi series tickers to pull, e.g. KXHOOD KXEARNINGSMENTIONHOOD")
     ap.add_argument("--since", default="2024-01-01", help="skip markets that closed before this date (YYYY-MM-DD)")
     ap.add_argument("--max-markets", type=int, help="stop after N markets (for testing)")
-    ap.add_argument("--no-trades", action="store_true", help="skip the trade tape")
     ap.add_argument("--no-batch", action="store_true", help="fetch open markets' candles one market at a time (default: batched)")
     ap.add_argument("--dry-run", action="store_true", help="list series / events / markets and derived report dates; write nothing")
     ap.add_argument("--sleep", type=float, default=0.6, help="minimum seconds between requests (default 0.6; Kalshi rate-limits to roughly 1-2 per second and answers HTTP 429 beyond that; the gap widens automatically on 429)")
@@ -653,7 +601,7 @@ def main():
     t0 = time.time()
 
     cutoff = api.get("/historical/cutoff")
-    print(f"historical cutoff: markets settled before {cutoff.get('market_settled_ts')}, trades before {cutoff.get('trades_created_ts')}")
+    print(f"historical cutoff: markets settled before {cutoff.get('market_settled_ts')}")
     plans = plan(api, company, series)
     plans = [p for p in plans if (ts_of(p["market"].get("close_time")) or since) >= since or map_status(p["market"])[0] == "open"]
     if args.max_markets:
@@ -665,7 +613,6 @@ def main():
 
     now = cs.now_ts()
     for p in plans:
-        p["prev"] = cs.load_meta(VENUE, p["market"]["ticker"]) or {}
         p["route"] = Route(p["market"], p["series"]["ticker"], p["sources"], cutoff)
     done, failed = [], []
     try:
@@ -675,7 +622,7 @@ def main():
         for i, p in enumerate(plans, 1):
             tid = p["market"]["ticker"]
             try:
-                r = process(api, p, company, args, now)
+                r = process(api, p, company, now)
                 done.append(r)
                 print(f"[{i}/{len(plans)}] {tid} | {r['line']}", flush=True)
             except Exception as e:  # keep going; the run is resumable

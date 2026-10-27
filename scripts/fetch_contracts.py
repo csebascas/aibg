@@ -3,16 +3,15 @@ Pull the FULL data for every Polymarket earnings contract of one company (all qu
 local contract store (see scripts/contract_store.py for the layout):
 
   - meta.json + raw.json            normalized fields + the untouched Gamma event / market / series objects
-  - 1m/<UTC day>.json               1-minute Yes price, one file per UTC day, from market creation until
-                                    it closes (the CLOB history stops at close; open markets: until now)
-  - trades.json                     the full taker trade tape (t, price, size, side, outcome, tx)
-  - data/contracts/.../*.parquet    analysis copies; public/data/contracts/index.json is rebuilt at the end
+  - prices.parquet                  1-minute Yes price from market creation until it closes (the CLOB
+                                    history stops at close; open markets: until now). index.json is rebuilt at the end
+
+No trade tape is stored: the minute prices plus the venue's volume field in meta are all the study uses.
 
     python scripts/fetch_contracts.py --ticker HOOD              # every HOOD earnings contract since 2024-01-01
     python scripts/fetch_contracts.py --ticker HOOD AMD          # several companies
     python scripts/fetch_contracts.py --series hood-earnings     # by Polymarket series slug
     python scripts/fetch_contracts.py --ticker HOOD --dry-run    # list what would be pulled, write nothing
-    python scripts/fetch_contracts.py --ticker HOOD --no-trades  # skip the trade tape
     python scripts/fetch_contracts.py --ticker HOOD --since 2025-06-01
 
 How a company's contracts are found: every Earnings-tag (1013) event whose slug parses to the ticker
@@ -21,8 +20,7 @@ quarters sit in a series such as "hood-earnings"; older quarters often have no s
 tag events with no series are included too).
 
 Re-runs are cheap: finished UTC days are kept and only days that were still in progress when last
-fetched (an open contract's current day) are requested again. The trade tape is re-fetched in full.
-Interrupted runs resume: minutes are written every few days.
+fetched (an open contract's current day) are requested again. Interrupted runs resume: minutes are written every few days.
 
 Only public market ids (slugs, condition ids, token ids) leave the machine. This script never reads any
 client file. Free public APIs, no key. Run from the repo root.
@@ -43,8 +41,6 @@ from fetch_markets import EARNINGS_TAG, GAMMA, PAGE, S, as_list, get, parse_slug
 
 VENUE = "polymarket"
 CLOB = "https://clob.polymarket.com/prices-history"
-TRADES = "https://data-api.polymarket.com/trades"
-TRADES_PAGE = 1000  # the API's maximum page size
 BATCH_DAYS = 5      # minute days written per write_minutes call
 
 SLEEP = 0.1  # seconds between requests (overridden by --sleep)
@@ -287,7 +283,7 @@ def build_meta(c, fetched_at):
         "openTime": iso(m.get("startDate") or ev.get("startDate")),
         "closeTime": close_time,
         # Polymarket's "volume" field. Checked against the trade tape it equals the number of SHARES the
-        # takers traded, not dollars (Polymarket shows it with a $ sign). Dollars paid: meta.trades.notionalUsd.
+        # takers traded, not dollars (Polymarket shows it with a $ sign).
         "volume": to_float(m.get("volume") if m.get("volume") is not None else m.get("volumeNum")) or 0.0,
         "volumeUnit": "contracts",
         "liquidity": to_float(m.get("liquidityNum") if m.get("liquidityNum") is not None else m.get("liquidity")),
@@ -334,61 +330,12 @@ def fetch_minutes(meta, yes_token, now):
     return fetched, pts
 
 
-# ------------------------------------------------------------------ trades
-def fetch_trades(condition_id):
-    """
-    Full taker trade tape, newest first from the API, returned oldest first.
-    takerOnly=true (also the API default) gives one row per matched trade; takerOnly=false adds the
-    maker-side row of every fill (about 2.5x the rows, shares summing to twice the market's volume).
-    The API refuses offsets above 10,000 (HTTP 400), so a tape that long is cut off and flagged.
-    """
-    rows, seen, offset, truncated = [], set(), 0, False
-    while True:
-        try:
-            page = api(TRADES, market=condition_id, limit=TRADES_PAGE, offset=offset, takerOnly="true")
-        except requests.HTTPError as e:
-            if e.response is not None and e.response.status_code == 400 and offset > 0:
-                truncated = True  # "max historical trades offset of 10000 exceeded"
-                break
-            raise
-        if isinstance(page, dict):
-            page = page.get("data", [])
-        if not page:
-            break
-        for x in page:
-            # only the documented columns; wallet and every profile field (name, pseudonym, bio, images) are dropped
-            r = (int(x["timestamp"]), float(x["price"]), float(x["size"]), x.get("side"), x.get("outcome"), x.get("transactionHash"))
-            if r not in seen:  # pages can overlap when trades arrive while we page through an open market
-                seen.add(r)
-                rows.append(r)
-        offset += len(page)
-    rows.sort(key=lambda r: (r[0], r[5] or ""))
-    cols = {k: [r[i] for r in rows] for i, k in enumerate(("t", "price", "size", "side", "outcome", "tx"))}
-    return cols, truncated
-
-
-def store_trades(meta, cols, truncated):
-    cs.write_trades(VENUE, meta["id"], cols)
-    m = cs.load_meta(VENUE, meta["id"])
-    # The store only keeps {"n": ...}; add the tape's own totals so the volume gap stays explainable.
-    m["trades"] = {
-        "n": len(cols["t"]),
-        "takerOnly": True,
-        "truncated": truncated,
-        "shares": round(sum(cols["size"]), 4),
-        "notionalUsd": round(sum(p * s for p, s in zip(cols["price"], cols["size"])), 2),
-        "fetchedAt": utc_str(cs.now_ts()),
-    }
-    cs.write_json(cs.contract_dir(VENUE, meta["id"]) / "meta.json", m)
-
-
 # ------------------------------------------------------------------ run
 def summary_line(cid, extra=""):
     m = cs.load_meta(VENUE, cid)
-    tr = (m.get("trades") or {}).get("n")
     outcome = f"/{m['outcome']}" if m.get("outcome") else ""
     return (f"  {cid}  {m['status']}{outcome}  days {len(m['days'])}  pts {m['nPoints']}  "
-            f"{utc_str(m['firstT'])} -> {utc_str(m['lastT'])}  trades {tr if tr is not None else '-'}{extra}")
+            f"{utc_str(m['firstT'])} -> {utc_str(m['lastT'])}  vol {m['volume']:,.0f}{extra}")
 
 
 def process(c, args):
@@ -404,12 +351,6 @@ def process(c, args):
         note += f"  [+{fetched} day(s) fetched"
     else:
         note += "  [no clob token, no prices"
-    if not args.no_trades and c["market"].get("conditionId"):
-        cols, truncated = fetch_trades(c["market"]["conditionId"])
-        store_trades(meta, cols, truncated)
-        if truncated:
-            note += ", TRADES TRUNCATED at the API's 10,000-offset cap"
-    cs.compact_parquet(VENUE, cid)
     return summary_line(cid, f"{note}, {STATS['http'] - http0} requests]")
 
 
@@ -419,7 +360,6 @@ def main():
     ap.add_argument("--ticker", nargs="+", default=[], metavar="TICKER", help="company ticker(s), e.g. HOOD AMD")
     ap.add_argument("--series", nargs="+", default=[], metavar="SLUG", help="Polymarket series slug(s), e.g. hood-earnings")
     ap.add_argument("--since", default="2024-01-01", metavar="YYYY-MM-DD", help="skip contracts whose report date is earlier (default 2024-01-01)")
-    ap.add_argument("--no-trades", action="store_true", help="skip the trade tape")
     ap.add_argument("--dry-run", action="store_true", help="list the contracts found, write nothing")
     ap.add_argument("--sleep", type=float, default=SLEEP, help="seconds between requests (default 0.1)")
     args = ap.parse_args()

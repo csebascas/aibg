@@ -370,7 +370,6 @@ table.grid { width: 100%; border-collapse: collapse; font-variant-numeric: tabul
 
 .cp-chart { position: relative; width: 100%; }
 .cp-chart svg { display: block; max-width: none; user-select: none; -webkit-user-select: none; }
-.cp-strip { margin-top: 2px; }
 .cp-tip {
   position: absolute; z-index: 5; pointer-events: none; min-width: 150px; max-width: 250px; padding: 7px 10px;
   background: var(--surface); border: 1px solid var(--border); border-radius: 6px; font-size: 12.5px;
@@ -409,8 +408,6 @@ table.grid { width: 100%; border-collapse: collapse; font-variant-numeric: tabul
   white-space: pre-wrap; overflow-wrap: anywhere; background: var(--surface-2); border-radius: 6px; padding: 12px 14px;
   font-size: 13px; max-height: 380px; overflow: auto;
 }
-.cp-trades { font-size: 13px; }
-.cp-more { display: flex; align-items: center; gap: 12px; margin-top: 10px; }
 .cp-msg { padding: 16px 18px; color: var(--ink-2); }
 .cp-code { margin: 0; padding: 10px 12px; background: var(--surface-2); border-radius: 6px; overflow-x: auto; font: 12.5px/1.5 var(--mono); }
 

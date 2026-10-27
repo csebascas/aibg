@@ -2,7 +2,7 @@
 
 Local website for comparing **Polymarket and Kalshi data sources**, browsing the contracts the client cares about, and sizing how much usable data we have for the earnings-prediction study.
 
-Runs only on your machine (`127.0.0.1`). Pulled market data and any client data stay local and are git-ignored.
+Runs only on your machine (`127.0.0.1`). Client data stays local. Pulled public market data (the contract store) is git-ignored and shared through the team's Cloudflare R2 bucket: `python scripts/sync_store.py pull` / `push` (keys in `.env`, see the script).
 
 ## Quick start
 

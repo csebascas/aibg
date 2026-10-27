@@ -19,6 +19,7 @@ The team is not finance-heavy. Explain finance terms in plain words in UI copy a
    Do not upgrade a status without actually pulling data. Do not invent vendor URLs, prices or history dates; leave `url` empty if unknown.
 4. **Claude must never read client data.** Anything Claude reads is sent to Anthropic's API. Client files live outside the repo (e.g. `~/client-data/`), are loaded only through the browser upload on the Client correlation tab, and are blocked from Claude's tools by `.claude/settings.json`. Never paste real client rows into chat; never use browser automation on that tab. A CSP in `vite.config.ts` (`connect-src 'self'`) stops the page from sending anything off-machine, and `scripts/hooks/pre-commit` (enabled with `git config core.hooksPath scripts/hooks`) blocks data files and client column names from being committed. No Vercel/hosted deploys.
 5. Market-data APIs are public; scripts must not need secrets. If a vendor key is ever needed, read it from `.env` (git-ignored).
+6. The contract store (`public/data/contracts/`, public market data only) is shared through the team's Cloudflare R2 bucket with `scripts/sync_store.py` (R2 keys in `.env`). It only ever uploads `meta.json`, `raw.json` and `prices.parquet`; never widen that to other files.
 
 ## Commands
 
@@ -32,6 +33,8 @@ pip install -r scripts/requirements.txt
 python scripts/fetch_markets.py    # all Polymarket earnings markets -> public/data/markets.json + data/markets.parquet
 python scripts/pull_samples.py     # 1-min prices + trades for a few markets -> data/samples/*.parquet
 python scripts/fetch_priors.py     # Yes price 168/72/24/6h before each RESOLVED report -> public/data/priors.json
+python scripts/fetch_contracts.py --ticker HOOD   # every earnings contract of a company -> public/data/contracts/ (one prices.parquet each)
+python scripts/sync_store.py pull|push   # share the contract store via the team's R2 bucket
 python scripts/make_demo_client_file.py   # FAKE client-style file -> ~/client-data/demo_client.csv (to try the tab)
 git config core.hooksPath scripts/hooks   # one-time: enables the pre-commit data guard
 ```
@@ -112,6 +115,7 @@ Stack: Vite 5, React 18, TypeScript (strict), plain CSS with tokens in `src/styl
 - Add a source: append to `SOURCES` in `src/data/sources.ts`; everything else derives from it.
 - Charts follow the repo's palette: Polymarket = `--pm` (blue), Kalshi = `--kalshi` (orange). **Orange means Kalshi only.** Outcomes: beat = `--good` green ● / `flag-beat`, missed = `--bad` red ✕ / `flag-miss`, open/unknown = hollow blue ○ / `flag-open` muted. Neutral gray (`--axis`, `--muted`) for report-day band and horizon markers. Purple `--client` = the client's own data dates. Every chart carries a `.legend` key with swatch + words. Never color alone: pair with a label or icon. One y-axis per chart. Hover tooltips on charts.
 - Keep `parseSlug` (TS) and `parse_slug` (Python) in sync.
+- The contract store (`scripts/contract_store.py`) keeps minute prices and the venue's volume field only. No trade tapes: the study doesn't use them and they cost storage.
 - After UI changes, run `npm run build` and look at the page.
 
 ## Backlog (good next tasks)

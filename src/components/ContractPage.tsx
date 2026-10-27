@@ -1,10 +1,10 @@
 import { ReactNode, useEffect, useMemo, useRef, useState } from "react";
-import { ContractMeta, ContractSummary, Trade, loadIndex, loadMeta, loadMinutes, loadTrades, periodGuess } from "../lib/contracts";
+import { ContractMeta, ContractSummary, loadIndex, loadMeta, loadMinutes, periodGuess } from "../lib/contracts";
 import { Pt, lastAtOrBefore, rowStats } from "../lib/rowStats";
 import { Band, ContractChart, Range, viewFor } from "./ContractChart";
 import {
   EventInfo, SeriesInfo, VENUE_NAME, contractHash, dayStartOf, defaultContract, defaultMarket, fmtDay, fmtDuration, fmtMoney, fmtNum,
-  fmtPct, fmtUtc, isHttp, marketLabel, paidPrice, parseRoute, seriesOfTicker, sortStrikes, tickersOf, venueColor,
+  fmtPct, fmtUtc, isHttp, marketLabel, parseRoute, seriesOfTicker, sortStrikes, tickersOf, venueColor,
 } from "./contractNav";
 
 // ── tiny async hook: key = what is loaded; null = nothing to load yet ──
@@ -279,7 +279,6 @@ function ContractView({ summary, event, chips }: { summary: ContractSummary; eve
   const metaQ = useAsync(key, () => loadMeta(summary.venue, summary.id));
   const meta = metaQ.data;
   const minQ = useAsync(meta ? `${key}:m` : null, () => loadMinutes(meta!));
-  const tradeQ = useAsync(meta ? `${key}:t` : null, () => loadTrades(meta!));
   const [range, setRange] = useState<Range>("ALL");
   const [zoom, setZoom] = useState<[number, number] | null>(null);
 
@@ -365,7 +364,7 @@ function ContractView({ summary, event, chips }: { summary: ContractSummary; eve
                 : <>Last stored price, {fmtUtc(head.asOf)}.</>}
               {" "}A &ldquo;Yes&rdquo; share pays $1 if this happens, so a price of 80¢ is the market&rsquo;s 80% guess.
             </div>
-            <ContractChart points={points} bands={bands} trades={tradeQ.data ?? []} venue={s.venue} dayStart={dayStart} dataEnd={lastT!} view={view}
+            <ContractChart points={points} bands={bands} venue={s.venue} dayStart={dayStart} dataEnd={lastT!} view={view}
               range={zoom ? null : range} onRange={(r) => { setZoom(null); setRange(r); }} onZoom={setZoom} />
           </>
         )}
@@ -404,24 +403,16 @@ function ContractView({ summary, event, chips }: { summary: ContractSummary; eve
             </div>
           </section>
         )}
-
-        {meta && <TradesCard meta={meta} trades={tradeQ.data} loading={tradeQ.loading} error={tradeQ.error} reload={tradeQ.reload} />}
       </div>
     </>
   );
 }
 
-/** Extra fields the Polymarket fetcher keeps on `trades` (the shared type only declares `n`). */
-interface TapeInfo { n: number; takerOnly?: boolean; truncated?: boolean; shares?: number; notionalUsd?: number }
-const tapeOf = (m: ContractSummary) => (m.trades ?? null) as TapeInfo | null;
 /** Where the Kalshi fetcher got the report date (it is not always the real release date). */
 const dateSourceOf = (m: ContractSummary) => m as unknown as { reportDateSource?: string | null; reportDateNote?: string | null };
 
 function About({ meta }: { meta: ContractMeta }) {
   const usd = meta.volumeUnit === "usd";
-  const tape = tapeOf(meta);
-  // The venue's "volume" can be the share count rather than dollars: detect it from the stored tape instead of assuming.
-  const volIsShares = usd && meta.volume !== null && tape?.shares != null && Math.abs(meta.volume - tape.shares) <= Math.max(0.01, meta.volume * 0.001);
   const money = (n: number | null) => (n === null ? "n/a" : usd ? fmtMoney(n) : fmtNum(n, 0));
   const days = meta.days.filter((d) => d.n > 0), open = days.filter((d) => !d.complete).length;
   const eps = meta.kind === "eps-beat";
@@ -439,63 +430,17 @@ function About({ meta }: { meta: ContractMeta }) {
         <Fact k="Status" v={<Outcome status={meta.status} outcome={meta.outcome} kind={meta.kind} />}
           hint="Open: still trading. Closed: trading stopped but the answer is not official yet. Resolved: the venue has settled it." />
         <Fact k="Last price (venue field)" v={fmtPct(meta.lastPrice, 1)} hint="The last price the venue reported when we fetched. Settled markets sit near 0% or 100%." />
-        {volIsShares ? (
-          <Fact k="Volume (shares)" v={`${fmtNum(meta.volume, 0)} shares`} sub={tape?.notionalUsd != null ? <>about {fmtMoney(tape.notionalUsd)} actually paid (trade tape)</> : undefined}
-            hint="Stored as USD, but this number equals the total shares on the trade tape, so read it as shares traded. A share pays $1 if Yes. More volume means the price reflects more people putting money behind it." />
-        ) : (
-          <Fact k={usd ? "Volume (USD)" : "Volume (contracts)"} v={usd ? money(meta.volume) : `${money(meta.volume)} contracts`}
-            sub={tape?.notionalUsd != null ? <>trade tape: about {fmtMoney(tape.notionalUsd)} paid</> : undefined}
-            hint={usd ? "Total dollars traded. More volume means the price reflects more people putting money behind it." : "Total contracts traded; each pays $1 if Yes. More volume means the price reflects more people putting money behind it."} />
-        )}
+        <Fact k={usd ? "Volume (USD)" : "Volume (contracts)"} v={usd ? money(meta.volume) : `${money(meta.volume)} contracts`}
+          hint={usd ? "Total dollars traded. More volume means the price reflects more people putting money behind it." : "Total contracts traded; each pays $1 if Yes. More volume means the price reflects more people putting money behind it."} />
         <Fact k="Liquidity" v={money(meta.liquidity)} hint="How much is resting on the order book, as the venue reports it (unit as given). Higher means you can trade without moving the price." />
         <Fact k="Created" v={fmtUtc(meta.createdAt)} hint="When the venue listed this contract." />
         <Fact k="Trading opened" v={fmtUtc(meta.openTime)} hint="When trading could start. Can be later than creation." />
         <Fact k="Trading closed" v={fmtUtc(meta.closeTime)} hint="When trading stops (or stopped). May be a scheduled time, not the real stop." />
         <Fact k="Minute prices stored" v={`${meta.nPoints.toLocaleString()} points`} sub={<>{days.length} UTC day{days.length === 1 ? "" : "s"}{open ? `, ${open} still in progress` : ""}<br />first {fmtUtc(meta.firstT)}<br />last {fmtUtc(meta.lastT)}</>}
           hint="One price per minute that had one. Quiet minutes carry the last price forward on the chart." />
-        <Fact k="Trades stored" v={meta.trades?.n ? meta.trades.n.toLocaleString() : "none"} sub={tape?.truncated ? <span className="flag-warn">cut off: older trades are missing</span> : tape?.takerOnly ? "taker side only" : undefined}
-          hint="Individual trades (time, side, price, size) saved for this contract." />
         <Fact k="Data fetched at" v={fmtUtc(meta.fetchedAt)} hint="When this copy was downloaded. Newer prices need the fetch script run again." />
       </div>
     </section>
   );
 }
 
-const PAGE = 50;
-
-function TradesCard({ meta, trades, loading, error, reload }: { meta: ContractMeta; trades?: Trade[]; loading: boolean; error?: string; reload: () => void }) {
-  const [shown, setShown] = useState(PAGE);
-  const sorted = useMemo(() => [...(trades ?? [])].sort((a, b) => b.t - a.t), [trades]);
-  const tape = tapeOf(meta);
-  return (
-    <section className="card card-pad">
-      <h4 className="cp-h">Trades</h4>
-      <p className="cp-p">The most recent trades first (times UTC). Price paid is per share of the outcome named in the Outcome column (a share pays $1 if that outcome happens); notional is size × price paid, in dollars.{meta.venue === "kalshi" && " Kalshi stores the Yes price on every trade, so for a No purchase this table shows 1 − Yes price."}{tape?.takerOnly && " The stored tape lists one row per trade, from the side that took the order."}</p>
-      {tape?.truncated && <div className="callout"><b>Cut off.</b> The fetch stopped before reaching the oldest trades, so this list and the volume strip under the chart are incomplete.</div>}
-      {error ? <div className="cp-msg"><b>Could not load trades.</b> <span className="label-sm">{error}</span> <button className="btn" onClick={reload}>Try again</button></div>
-        : loading ? <div className="label-sm">Loading trades…</div>
-        : !sorted.length ? <div className="label-sm">{meta.trades?.n ? "No trades loaded." : "No trades stored for this contract."}</div>
-        : (
-          <>
-            <div className="table-wrap">
-              <table className="grid cp-trades">
-                <thead><tr><th>Time (UTC)</th><th>Side</th><th>Outcome</th><th className="num" title="Paid per share of the outcome bought">Price paid</th><th className="num">Size</th><th className="num">Notional</th></tr></thead>
-                <tbody>
-                  {sorted.slice(0, shown).map((t, i) => (
-                    <tr key={`${t.t}-${t.tx ?? i}-${i}`}>
-                      <td>{fmtUtc(t.t)}</td><td>{t.side}</td><td>{t.outcome}</td>
-                      <td className="num">{fmtPct(paidPrice(meta.venue, t.outcome, t.price), 1)}</td><td className="num">{fmtNum(t.size, 2)}</td><td className="num">{fmtMoney(paidPrice(meta.venue, t.outcome, t.price) * t.size)}</td>
-                    </tr>
-                  ))}
-                </tbody>
-              </table>
-            </div>
-            <div className="cp-more">
-              <span className="label-sm">Showing {Math.min(shown, sorted.length).toLocaleString()} of {sorted.length.toLocaleString()}</span>
-              {shown < sorted.length && <button className="btn" onClick={() => setShown(shown + PAGE)}>Show {Math.min(PAGE, sorted.length - shown)} more</button>}
-            </div>
-          </>
-        )}
-    </section>
-  );
-}

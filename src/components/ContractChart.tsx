@@ -1,8 +1,8 @@
 import { useId, useLayoutEffect, useMemo, useRef, useState } from "react";
 import { HORIZONS, Pt, lastAtOrBefore } from "../lib/rowStats";
-import type { Trade, Venue } from "../lib/contracts";
+import type { Venue } from "../lib/contracts";
 import { Seg } from "./ui";
-import { VENUE_NAME, fmtDay, fmtMoney, fmtUtc, paidPrice, venueColor } from "./contractNav";
+import { VENUE_NAME, fmtDay, fmtUtc, venueColor } from "./contractNav";
 
 export type Range = "1H" | "6H" | "1D" | "1W" | "1M" | "ALL";
 export const RANGES: Range[] = ["1H", "6H", "1D", "1W", "1M", "ALL"];
@@ -95,12 +95,11 @@ function windowOf<T extends { t: number }>(rows: T[], t0: number, t1: number): {
 const fmtPrice = (p: number) => `${(p * 100).toFixed(1).replace(/\.0$/, "")}%`;
 
 export function ContractChart({
-  points, bands, trades, venue, dayStart, dataEnd, view, range, onRange, onZoom,
+  points, bands, venue, dayStart, dataEnd, view, range, onRange, onZoom,
 }: {
   /** Yes price per minute that has one (ascending). On Kalshi, minutes with no trade have none. */
   points: Pt[];
   bands: Band[];
-  trades: Trade[];
   venue: Venue;
   /** 00:00 UTC of the report day (unix s), null when the contract has no report date. */
   dayStart: number | null;
@@ -292,7 +291,6 @@ export function ContractChart({
                 {hoverBand && <div className="cp-tip-s">Best bid <b>{fmtPrice(hoverBand.bid)}</b> · best ask <b>{fmtPrice(hoverBand.ask)}</b></div>}
               </div>
             )}
-            <VolumeStrip venue={venue} trades={trades} t0={t0} t1={t1} span={span} w={w} plotW={plotW} color={color} hoverX={hoverX} X={X} />
           </>
         )}
       </div>
@@ -323,43 +321,6 @@ export function ContractChart({
         {fmtUtc(t0)} to {fmtUtc(t1)} · {win.inside.toLocaleString()} price points in view · drag across the chart to zoom, double-click to reset · all times are UTC
       </div>
     </div>
-  );
-}
-
-/** Dollars traded per time bucket, on the same x scale as the chart above. */
-function VolumeStrip({ venue, trades, t0, t1, span, w, plotW, color, hoverX, X }: {
-  venue: Venue; trades: Trade[]; t0: number; t1: number; span: number; w: number; plotW: number; color: string; hoverX: number | null; X: (t: number) => number;
-}) {
-  const hours = Math.max(1, Math.ceil(span / 3600 / 200));
-  const buckets = useMemo(() => {
-    const sec = hours * 3600, m = new Map<number, { usd: number; n: number }>();
-    for (const tr of trades) {
-      if (tr.t < t0 || tr.t > t1) continue;
-      const k = Math.floor(tr.t / sec) * sec, o = m.get(k) ?? { usd: 0, n: 0 };
-      o.usd += paidPrice(venue, tr.outcome, tr.price) * tr.size; o.n++;
-      m.set(k, o);
-    }
-    return [...m.entries()].map(([t, v]) => ({ t, ...v }));
-  }, [venue, trades, t0, t1, hours]);
-  if (!trades.length) return null;
-  const H = 46, top = 16, max = Math.max(1e-9, ...buckets.map((b) => b.usd));
-  const sec = hours * 3600;
-  return (
-    <svg className="cp-strip" width={w} height={H} viewBox={`0 0 ${w} ${H}`} role="img" aria-label="Dollars traded per time bucket">
-      <text x={PAD_L} y={11} fontSize={10.5} fill="var(--muted)">
-        {buckets.length ? `Traded per ${hours === 1 ? "hour" : `${hours} hours`} (size × price paid, $) · tallest bar ${fmtMoney(max)}` : "No trades in this window"}
-      </text>
-      <line x1={PAD_L} x2={PAD_L + plotW} y1={H - 1} y2={H - 1} stroke="var(--axis)" />
-      {buckets.map((b) => {
-        const x0 = X(Math.max(t0, b.t)), x1 = X(Math.min(t1, b.t + sec)), h = Math.max(1.5, (b.usd / max) * (H - top - 2));
-        return (
-          <rect key={b.t} x={x0} width={Math.max(1, x1 - x0 - 0.5)} y={H - 1 - h} height={h} fill={color} opacity={0.6}>
-            <title>{`${fmtUtc(b.t)}, ${hours === 1 ? "1 hour" : `${hours} hours`}: ${fmtMoney(b.usd)} in ${b.n} trade${b.n === 1 ? "" : "s"}`}</title>
-          </rect>
-        );
-      })}
-      {hoverX !== null && <line x1={hoverX} x2={hoverX} y1={top - 2} y2={H - 1} stroke="var(--ink-2)" strokeDasharray="3 3" pointerEvents="none" />}
-    </svg>
   );
 }
 

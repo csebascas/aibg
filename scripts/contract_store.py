@@ -1,24 +1,22 @@
 """
-Local contract store. Every contract (one Polymarket market or one Kalshi market) gets one folder,
-and its minute data is chunked by UTC day.
+Local contract store. Every contract (one Polymarket market or one Kalshi market) gets one folder.
+The shared copy lives in a Cloudflare R2 bucket; a sync script pushes and pulls this folder.
 
-public/data/contracts/                        (git-ignored; the browser reads this)
+public/data/contracts/                        (git-ignored; the browser and pandas / DuckDB read this)
   index.json                                  one summary row per contract, rebuilt from the meta files
-  <venue>/<id>/meta.json                      normalized fields (see REQUIRED below) + the list of day chunks
+  <venue>/<id>/meta.json                      normalized fields (see REQUIRED below) + which UTC days are stored
   <venue>/<id>/raw.json                       the untouched API objects (event, market, series, ...)
-  <venue>/<id>/1m/<YYYY-MM-DD>.json           one UTC day of minute data, columnar: {"t": [...], "p": [...], ...}
-  <venue>/<id>/trades.json                    trade tape, columnar
-data/contracts/<venue>/<id>/prices_1m.parquet  analysis copies rebuilt from the JSON (pandas / DuckDB)
-data/contracts/<venue>/<id>/trades.parquet
+  <venue>/<id>/prices.parquet                 every stored minute, one file (Snappy, about 1 byte per minute)
+
+No trade tapes: minute prices plus the venue's volume field are all the study needs, and tapes cost storage.
 
 venue is "polymarket" or "kalshi"; id is the Polymarket market slug or the Kalshi market ticker.
 
-Why day chunks: a finished day never changes, so it is fetched once and kept; an open market only
-re-fetches the days that were still in progress; the page loads only the days it is showing.
+Fetching still goes by UTC day: a finished day never changes, so it is fetched once and kept; an open
+market only re-fetches the days that were still in progress (meta.days records which are complete).
 
-Minute chunk columns: t (unix seconds, ascending, unique) and p (Yes price 0-1, or null) always.
-Kalshi chunks add bid / ask (0-1 or null), vol (contracts traded that minute) and oi (open interest).
-Trade columns: t, price (0-1), size, side, outcome, tx (hash or trade id; may be null).
+Price columns: t (unix seconds, ascending, unique) and p (Yes price 0-1, or null) always.
+Kalshi adds bid / ask (0-1 or null), vol (contracts traded that minute) and oi (open interest).
 
 Only public market data goes in here. Never client data.
 """
@@ -27,9 +25,11 @@ import os
 from datetime import datetime, timezone
 from pathlib import Path
 
+import pyarrow as pa
+import pyarrow.parquet as pq
+
 ROOT = Path(__file__).resolve().parent.parent
 PUBLIC = ROOT / "public" / "data" / "contracts"
-ANALYSIS = ROOT / "data" / "contracts"
 DAY = 86400
 SETTLE = 3600  # a day counts as complete once it ended more than an hour before we fetched it
 
@@ -92,13 +92,13 @@ def load_meta(venue: str, cid: str) -> dict | None:
 
 
 def save_contract(meta: dict, raw: dict) -> dict:
-    """Write meta.json (keeping the store-managed day list and trade count) and raw.json."""
+    """Write meta.json (keeping the store-managed day list) and raw.json."""
     missing = [k for k in REQUIRED if k not in meta]
     if missing:
         raise ValueError(f"meta for {meta.get('id')} is missing {missing}")
     d = contract_dir(meta["venue"], meta["id"])
     old = load_meta(meta["venue"], meta["id"]) or {}
-    merged = {**meta, "days": old.get("days", []), "trades": old.get("trades")}
+    merged = {**meta, "days": old.get("days", [])}
     _refresh_totals(merged)
     write_json(d / "meta.json", merged)
     write_json(d / "raw.json", raw)
@@ -107,6 +107,8 @@ def save_contract(meta: dict, raw: dict) -> dict:
 
 def days_to_fetch(venue: str, cid: str, start_ts: int, end_ts: int) -> list[str]:
     """Days in [start_ts, end_ts) that are not stored yet, or were stored before they were over."""
+    if not (contract_dir(venue, cid) / "prices.parquet").exists():
+        return days_between(start_ts, end_ts)  # nothing stored yet (or an old JSON-layout store): fetch all
     have = {x["date"] for x in (load_meta(venue, cid) or {}).get("days", []) if x["complete"]}
     return [d for d in days_between(start_ts, end_ts) if d not in have]
 
@@ -122,44 +124,33 @@ def write_minutes(venue: str, cid: str, cols: dict, fetched_days: list[str], fet
     meta = load_meta(venue, cid)
     if meta is None:
         raise ValueError(f"save_contract() first for {venue}/{cid}")
-    keys = list(cols)
-    by_day: dict[str, dict[int, tuple]] = {day: {} for day in fetched_days}
-    for row in zip(*(cols[k] for k in keys)):
-        r = dict(zip(keys, row))
-        day = day_key(int(r["t"]))
-        if day in by_day:
-            by_day[day][int(r["t"])] = tuple(r[k] for k in keys)
+    path = d / "prices.parquet"
+    old = pq.read_table(path).to_pydict() if path.exists() else {}
+    keys = ["t"] + [k for k in [*cols, *old] if k != "t"]
+    keys = list(dict.fromkeys(keys))  # union of old and new columns, t first
+    merged: dict[int, tuple] = {}
+    for i, t in enumerate(old.get("t", [])):
+        merged[int(t)] = tuple(old[k][i] if k in old else None for k in keys)
+    asked = set(fetched_days)
+    for i, t in enumerate(cols["t"]):
+        if day_key(int(t)) in asked:  # fresh rows win
+            merged[int(t)] = (int(t), *(cols[k][i] if k in cols else None for k in keys[1:]))
+    ts = sorted(merged)
+    if ts:
+        table = pa.table({k: pa.array([merged[t][i] for t in ts], pa.int32() if k == "t" else pa.float64())
+                          for i, k in enumerate(keys)})
+        tmp = path.with_suffix(f".tmp{os.getpid()}")
+        pq.write_table(table, tmp, compression="snappy", use_dictionary=[k for k in keys if k != "t"],
+                       column_encoding={"t": "DELTA_BINARY_PACKED"})
+        os.replace(tmp, path)
     days = {x["date"]: x for x in meta.get("days", [])}
-    for day, rows in by_day.items():
-        path = d / "1m" / f"{day}.json"
-        old = read_json(path, {})
-        merged: dict[int, tuple] = {}
-        if old.get("t"):
-            okeys = list(old)
-            for row in zip(*(old[k] for k in okeys)):
-                o = dict(zip(okeys, row))
-                merged[int(o["t"])] = tuple(o.get(k) for k in keys)
-        merged.update(rows)  # fresh rows win
-        ts = sorted(merged)
-        if ts:
-            chunk = {k: [merged[t][i] for t in ts] for i, k in enumerate(keys)}
-            chunk["t"] = ts
-            write_json(path, chunk)
+    for day in fetched_days:
+        on_day = [t for t in ts if day_key(t) == day]
         complete = day_start(day) + DAY <= fetched_at - SETTLE
-        days[day] = {"date": day, "n": len(ts), "first": ts[0] if ts else None, "last": ts[-1] if ts else None, "complete": complete}
+        days[day] = {"date": day, "n": len(on_day), "first": on_day[0] if on_day else None,
+                     "last": on_day[-1] if on_day else None, "complete": complete}
     meta["days"] = sorted(days.values(), key=lambda x: x["date"])
     _refresh_totals(meta)
-    write_json(d / "meta.json", meta)
-
-
-def write_trades(venue: str, cid: str, cols: dict) -> None:
-    """Replace the trade tape. cols: parallel lists t, price, size, side, outcome, tx (sorted by t)."""
-    d = contract_dir(venue, cid)
-    meta = load_meta(venue, cid)
-    if meta is None:
-        raise ValueError(f"save_contract() first for {venue}/{cid}")
-    write_json(d / "trades.json", cols)
-    meta["trades"] = {"n": len(cols.get("t", []))}
     write_json(d / "meta.json", meta)
 
 
@@ -181,22 +172,16 @@ def rebuild_index() -> list[dict]:
     return rows
 
 
-def compact_parquet(venue: str, cid: str) -> None:
-    """Rebuild the analysis Parquet copies for one contract from its JSON chunks."""
-    import pandas as pd
 
-    d = contract_dir(venue, cid)
-    out = ANALYSIS / venue / cid
-    out.mkdir(parents=True, exist_ok=True)
-    frames = [pd.DataFrame(read_json(p)) for p in sorted((d / "1m").glob("*.json"))]
-    if frames:
-        df = pd.concat(frames, ignore_index=True)
-        df.insert(0, "id", cid)
-        df["ts"] = pd.to_datetime(df["t"], unit="s", utc=True)
-        df.to_parquet(out / "prices_1m.parquet", index=False)
-    tr = read_json(d / "trades.json")
-    if tr and tr.get("t"):
-        df = pd.DataFrame(tr)
-        df.insert(0, "id", cid)
-        df["ts"] = pd.to_datetime(df["t"], unit="s", utc=True)
-        df.to_parquet(out / "trades.parquet", index=False)
+if __name__ == "__main__":
+    # Self-check in a temp store: an empty Kalshi window ({"t": []}) must not drop the other price columns.
+    import tempfile
+    PUBLIC = Path(tempfile.mkdtemp())
+    base = {k: None for k in REQUIRED} | {"venue": "kalshi", "id": "TEST"}
+    save_contract(base, {})
+    write_minutes("kalshi", "TEST", {"t": [86400 * 2], "p": [0.5], "bid": [0.4]}, ["1970-01-03"])
+    write_minutes("kalshi", "TEST", {"t": []}, ["1970-01-04"])
+    got = pq.read_table(contract_dir("kalshi", "TEST") / "prices.parquet").to_pydict()
+    assert got == {"t": [172800], "p": [0.5], "bid": [0.4]}, got
+    assert pq.read_schema(contract_dir("kalshi", "TEST") / "prices.parquet").field("t").type == pa.int32()
+    print("contract_store self-check ok")

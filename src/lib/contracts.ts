@@ -37,11 +37,6 @@ export interface ContractSummary {
   nPoints: number;
   firstT: number | null;
   lastT: number | null;
-  /**
-   * Trade tape totals. Polymarket's `volume` equals `shares` (taker shares traded), not dollars;
-   * notionalUsd = sum of price x size = dollars actually paid. truncated = the API's offset cap cut the tape.
-   */
-  trades: { n: number; shares?: number; notionalUsd?: number; takerOnly?: boolean; truncated?: boolean; fetchedAt?: string } | null;
   /** Kalshi only: which field reportDate was derived from, and any anomaly worth showing. */
   reportDateSource?: string;
   reportDateNote?: string | null;
@@ -55,7 +50,7 @@ export interface ContractMeta extends ContractSummary {
 /** One minute. p = Yes price 0-1 (null = no price that minute). Kalshi also has the best bid/ask. */
 export interface Minute { t: number; p: number | null; bid?: number | null; ask?: number | null; vol?: number | null; oi?: number | null }
 
-export interface Trade { t: number; price: number; size: number; side: string; outcome: string; tx: string | null }
+import { parquetReadObjects } from "hyparquet";
 
 const dir = (venue: Venue, id: string) => `/data/contracts/${venue}/${encodeURIComponent(id)}`;
 const cache = new Map<string, Promise<unknown>>();
@@ -73,22 +68,13 @@ function getJson<T>(url: string): Promise<T> {
 export const loadIndex = () => getJson<ContractSummary[]>("/data/contracts/index.json").catch(() => null);
 export const loadMeta = (venue: Venue, id: string) => getJson<ContractMeta>(`${dir(venue, id)}/meta.json`);
 
-/** Columnar arrays -> rows. */
-function rowsOf<T>(cols: Record<string, unknown[]>): T[] {
-  const keys = Object.keys(cols), n = cols.t?.length ?? 0;
-  return Array.from({ length: n }, (_, i) => Object.fromEntries(keys.map((k) => [k, cols[k][i]])) as T);
-}
-
-/** Minute rows for the stored days that overlap [from, to] (whole history if omitted), ascending by t. */
+/** Minute rows in [from, to] (whole history if omitted), ascending by t, from the contract's prices.parquet. */
 export async function loadMinutes(meta: ContractMeta, from = -Infinity, to = Infinity): Promise<Minute[]> {
-  const days = meta.days.filter((d) => d.n > 0 && d.last! >= from && d.first! <= to);
-  const chunks = await Promise.all(days.map((d) => getJson<Record<string, unknown[]>>(`${dir(meta.venue, meta.id)}/1m/${d.date}.json`)));
-  return chunks.flatMap((c) => rowsOf<Minute>(c)).filter((m) => m.t >= from && m.t <= to);
-}
-
-export async function loadTrades(meta: ContractSummary): Promise<Trade[]> {
-  if (!meta.trades?.n) return [];
-  return rowsOf<Trade>(await getJson<Record<string, unknown[]>>(`${dir(meta.venue, meta.id)}/trades.json`));
+  if (!meta.nPoints) return [];
+  const url = `${dir(meta.venue, meta.id)}/prices.parquet?v=${meta.lastT}`; // lastT busts the cache after a re-fetch
+  const file = await fetch(url).then((r) => (r.ok ? r.arrayBuffer() : Promise.reject(new Error(`${url}: HTTP ${r.status}`))));
+  const rows = (await parquetReadObjects({ file })) as unknown as Minute[];
+  return rows.filter((m) => m.t >= from && m.t <= to);
 }
 
 /**

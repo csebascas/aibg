@@ -146,10 +146,3 @@ export const dayStartOf = (reportDate: string | null): number | null => {
 };
 
 export const isHttp = (s: string | null | undefined): s is string => !!s && /^https?:\/\//i.test(s);
-
-/**
- * What the buyer paid per share of the outcome they bought. Polymarket stores that directly; Kalshi stores the
- * Yes price on every trade (see the docstring of scripts/fetch_kalshi_contracts.py), so a No purchase paid 1 - price.
- */
-export const paidPrice = (venue: Venue, outcome: string, price: number): number =>
-  venue === "kalshi" && outcome.toLowerCase() === "no" ? 1 - price : price;
