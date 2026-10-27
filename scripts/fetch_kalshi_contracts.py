@@ -27,10 +27,16 @@ Endpoints (https://api.elections.kalshi.com/trade-api/v2), all public GETs:
   /series/{s}  /events?series_ticker=   /events/{e}      series + events (settled events are listed here too)
   /markets  /historical/markets        ?series_ticker= / ?event_ticker=   live markets / markets settled before the cutoff
   /series/{s}/markets/{m}/candlesticks      live 1-min candles   (max 5000 candles per request -> 3-day windows)
-  /historical/markets/{m}/candlesticks      same for markets settled before the cutoff
+  /markets/candlesticks?market_tickers=a,b,..   batch version of the live candles, used for open markets: the cap is
+                                            10,000 candles across all tickers, so 6 markets x 1 day per request
+  /historical/markets/{m}/candlesticks      same as the single live path for markets settled before the cutoff
+                                            (no batch version exists)
   /markets/trades  /historical/trades       trade tape; a market that was open when the cutoff was drawn has trades
                                             on BOTH, so both are read and merged by trade_id
   /historical/cutoff                        market_settled_ts and trades_created_ts decide live vs historical
+Rate limit: Kalshi answers HTTP 429 beyond roughly 1-2 requests per second and keeps refusing for a while after a
+burst, so the script spaces requests (--sleep), cools down on every 429 and widens the gap, then recovers slowly.
+A first full pull of HOOD is a few thousand requests (tens of minutes); later runs only ask for missing days.
 The two API versions differ in shape (integer cents vs "0.0700" strings vs *_dollars / *_fp fields); everything
 is normalised to 0-1 floats and contract counts here.
 
@@ -84,18 +90,30 @@ class NotFound(Exception):
 
 
 class Api:
-    """requests wrapper: polite spacing, retries on 429 / 5xx / network errors, request counter."""
+    """requests wrapper: polite spacing, retries on 429 / 5xx / network errors, request counter.
+
+    Kalshi's limiter is bursty and also counts rejected calls: after a burst of 429s it can refuse everything for
+    a minute. So a 429 triggers a real cool-down (2s, 4s, 8s ... up to 45s while it keeps happening) AND widens
+    the gap between requests; the gap shrinks again slowly after a run of successes."""
 
     def __init__(self, interval: float):
         self.s = requests.Session()
         self.floor = self.interval = interval
         self.n = 0          # requests sent (including retries)
         self.n429 = 0
+        self.t0 = time.monotonic()
         self._last = 0.0
         self._ok_streak = 0
+        self._bad_streak = 0
+        self._next_report = 250
+
+    def _report(self):
+        if self.n >= self._next_report:
+            self._next_report += 250
+            print(f"  .. {self.n} requests, {self.n429} x 429, gap {self.interval:.2f}s, {time.monotonic() - self.t0:.0f}s elapsed", flush=True)
 
     def get(self, path: str, **params):
-        for attempt in range(10):
+        for attempt in range(12):
             wait = self._last + self.interval - time.monotonic()
             if wait > 0:
                 time.sleep(wait)
@@ -107,20 +125,25 @@ class Api:
                 time.sleep(min(2 ** attempt, 30))
                 continue
             self.n += 1
+            self._report()
             if r.status_code == 429 or r.status_code >= 500:
                 if r.status_code == 429:
                     self.n429 += 1
-                    self.interval = min(self.interval * 1.1, 1.0)  # ease off a little, creep back below
+                    self._bad_streak += 1
                     self._ok_streak = 0
-                time.sleep(min(1.0 + attempt, 20))
+                    self.interval = min(self.interval * 1.3, 3.0)
+                    time.sleep(min(2 * 2 ** (self._bad_streak - 1), 45))
+                else:
+                    time.sleep(min(2 ** attempt, 30))
                 continue
             if r.status_code == 404:
                 raise NotFound(path)
             if r.status_code != 200:
                 raise RuntimeError(f"HTTP {r.status_code} {path} {params}: {r.text[:200]}")
+            self._bad_streak = 0
             self._ok_streak += 1
-            if self._ok_streak >= 30 and self.interval > self.floor:
-                self.interval = max(self.floor, self.interval * 0.9)
+            if self._ok_streak >= 40 and self.interval > self.floor:
+                self.interval = max(self.floor, self.interval * 0.85)
                 self._ok_streak = 0
             return r.json()
         raise RuntimeError(f"gave up after retries: {path} {params}")
@@ -492,6 +515,7 @@ def prefetch_live(api: Api, company: str, plans: list[dict], now: int) -> None:
         a, b = market_window(m, now)
         for d in cs.days_to_fetch(VENUE, m["ticker"], a, b):
             need.setdefault(d, []).append(p)
+    failures = 0
     for d in sorted(need):  # oldest day first, so an interrupted run leaves a clean prefix
         a, b = cs.day_start(d) - 60, min(cs.day_start(d) + DAY, now)  # a minute early: keep a candle ending at 00:00
         for i in range(0, len(need[d]), BATCH_TICKERS):
@@ -500,8 +524,13 @@ def prefetch_live(api: Api, company: str, plans: list[dict], now: int) -> None:
                 j = api.get("/markets/candlesticks", market_tickers=",".join(g["market"]["ticker"] for g in group),
                             start_ts=a, end_ts=b, period_interval=1)
             except (NotFound, RuntimeError) as e:
-                print(f"  batch candlesticks failed for {d} ({e}); falling back to one request per market")
-                return
+                failures += 1
+                print(f"  batch candlesticks failed for {d} ({str(e)[:90]}); those markets fall back to one request each")
+                if failures >= 3:
+                    print("  3 batch failures in a row: giving up on batching for this run")
+                    return
+                continue
+            failures = 0
             got = {x["market_ticker"]: x.get("candlesticks") or [] for x in j.get("markets") or []}
             for g in group:
                 tid = g["market"]["ticker"]
@@ -612,7 +641,7 @@ def main():
     ap.add_argument("--no-trades", action="store_true", help="skip the trade tape")
     ap.add_argument("--no-batch", action="store_true", help="fetch open markets' candles one market at a time (default: batched)")
     ap.add_argument("--dry-run", action="store_true", help="list series / events / markets and derived report dates; write nothing")
-    ap.add_argument("--sleep", type=float, default=0.5, help="seconds between requests (default 0.5; Kalshi allows only ~2 per second, more gets HTTP 429)")
+    ap.add_argument("--sleep", type=float, default=0.6, help="minimum seconds between requests (default 0.6; Kalshi rate-limits to roughly 1-2 per second and answers HTTP 429 beyond that; the gap widens automatically on 429)")
     args = ap.parse_args()
 
     company = args.ticker.upper()
