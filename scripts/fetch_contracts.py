@@ -106,8 +106,11 @@ def to_float(v):
 # Slugs Polymarket sometimes writes with a single-digit month/day (nrix-...-2025-10-9-neg0pt85,
 # hog-...-11-4-2025-1pt7). fetch_markets.parse_slug() does not match those, so this script tries a
 # looser version only when parse_slug() fails. (parse_slug is shared with the TS parser; not edited here.)
-_LOOSE_US = re.compile(r"^([a-z0-9.]+)-quarterly-earnings-(gaap|nongaap)-eps-(\d{1,2})-(\d{1,2})-(\d{4})-(neg)?([\dpt]+)$")
-_LOOSE_ISO = re.compile(r"^([a-z0-9.]+)-quarterly-earnings-(gaap|nongaap)-eps-(\d{4})-(\d{1,2})-(\d{1,2})-(neg)?([\dpt]+)$")
+# Both also accept a trailing "-<digits>" Polymarket sometimes appends (uhalb-...-11-05-2025-0pt7-725).
+_LOOSE_US = re.compile(r"^([a-z0-9.]+)-quarterly-earnings-(gaap|nongaap)-eps-(\d{1,2})-(\d{1,2})-(\d{4})-(neg)?([\dpt]+)(?:-\d+)?$")
+_LOOSE_ISO = re.compile(r"^([a-z0-9.]+)-quarterly-earnings-(gaap|nongaap)-eps-(\d{4})-(\d{1,2})-(\d{1,2})-(neg)?([\dpt]+)(?:-\d+)?$")
+# "(MOG.A)" in an event title: Polymarket writes that share class as moga-... in one slug and mogpta-... in another.
+_SHARE_CLASS = re.compile(r"\(([A-Z]+)\.([A-Z])\)")
 
 
 def parse_slug_loose(slug):
@@ -133,6 +136,8 @@ def parse_contract(market, event):
     for parser in (parse_slug, parse_slug_loose):
         for s in slugs:
             if s and (p := parser(s)):
+                if (c := _SHARE_CLASS.search(event.get("title") or "")) and p[0].startswith(c[1]):
+                    p = (c[1] + c[2], *p[1:])  # one ticker per share class: MOGPTA -> MOGA
                 return p
     return None
 
