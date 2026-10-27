@@ -12,6 +12,11 @@ versioning in the bucket if you want history). index.json is not synced: it is r
 Only meta.json, raw.json and prices.parquet under public/data/contracts/ are ever uploaded: public market data.
 Client data must never go to the bucket; this script refuses any other file.
 
+Bucket layout: one folder per company, so each ticker's contracts sit together:
+    contracts/<venue>/<TICKER>/<contract id>/{prices.parquet, raw.json, meta.json}
+    e.g. contracts/polymarket/META/meta-quarterly-earnings-gaap-eps-04-29-2026-6pt62/prices.parquet
+The local store has no ticker folder (public/data/contracts/<venue>/<id>/); the ticker comes from meta.json.
+
 Credentials go in .env at the repo root (git-ignored), from Cloudflare dashboard > R2 > Manage API tokens:
     R2_ACCOUNT_ID=...
     R2_ACCESS_KEY_ID=...
@@ -20,7 +25,9 @@ Credentials go in .env at the repo root (git-ignored), from Cloudflare dashboard
 """
 import argparse
 import hashlib
+import json
 import os
+import re
 import sys
 from datetime import datetime, timezone
 from pathlib import Path
@@ -32,6 +39,8 @@ import contract_store as cs  # noqa: E402
 
 PREFIX = "contracts/"
 SYNCED = {"meta.json", "raw.json", "prices.parquet"}
+VENUES = ("polymarket", "kalshi")
+TICKER = re.compile(r"^[A-Z0-9][A-Z0-9.-]{0,15}$")
 # Within a contract, meta.json goes last: it lists which days prices.parquet holds, so a sync cut off midway
 # leaves an older meta that under-claims (those days are fetched again) instead of one claiming missing days.
 ORDER = {"prices.parquet": 0, "raw.json": 1, "meta.json": 2}
@@ -58,11 +67,19 @@ def env() -> dict:
 
 
 def local_files() -> dict:
-    """published key -> path, for every <venue>/<id>/<synced file> in the store."""
+    """bucket key (contracts/<venue>/<TICKER>/<id>/<file>) -> local path, for every contract with a meta.json."""
     out = {}
-    for p in cs.PUBLIC.glob("*/*/*"):
-        if p.name in SYNCED and p.parts[-3] in ("polymarket", "kalshi"):
-            out[PREFIX + p.relative_to(cs.PUBLIC).as_posix()] = p
+    for meta in cs.PUBLIC.glob("*/*/meta.json"):
+        venue, cid = meta.parts[-3], meta.parts[-2]
+        if venue not in VENUES:
+            continue
+        ticker = (json.loads(meta.read_text()).get("ticker") or "").upper()
+        if not TICKER.match(ticker):
+            print(f"skip {venue}/{cid} (meta.json has no usable ticker: {ticker!r})")
+            continue
+        for name in SYNCED:
+            if (meta.parent / name).exists():
+                out[f"{PREFIX}{venue}/{ticker}/{cid}/{name}"] = meta.parent / name
     return out
 
 
@@ -105,12 +122,13 @@ def main():
                 s3.put_object(Bucket=bucket, Key=key, Body=p.read_bytes())  # single part, so ETag stays the MD5
     else:
         for key, (etag, modified) in sorted(remote.items(), key=lambda kv: sync_order(kv[0])):
-            rel = key[len(PREFIX):]
-            parts = rel.split("/")
-            if len(parts) != 3 or parts[0] not in ("polymarket", "kalshi") or parts[2] not in SYNCED or parts[1].startswith("."):
-                print(f"skip {key} (not a contract store file)")
+            parts = key[len(PREFIX):].split("/")
+            if (len(parts) != 4 or parts[0] not in VENUES or not TICKER.match(parts[1]) or not parts[2]
+                    or parts[2].startswith(".") or parts[3] not in SYNCED):
+                print(f"skip {key} (not contracts/<venue>/<TICKER>/<id>/<file>)")
                 continue
-            p = cs.PUBLIC / rel
+            venue, _, cid, name = parts
+            p = cs.contract_dir(venue, cid) / name
             if p.exists() and (md5(p) == etag or mtime(p) >= modified):
                 continue  # same file, or your copy is newer
             n += 1
