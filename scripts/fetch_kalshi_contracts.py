@@ -110,16 +110,16 @@ class Api:
             if r.status_code == 429 or r.status_code >= 500:
                 if r.status_code == 429:
                     self.n429 += 1
-                    self.interval = min(self.interval * 1.25, 1.5)  # slow down, then creep back
+                    self.interval = min(self.interval * 1.1, 1.0)  # ease off a little, creep back below
                     self._ok_streak = 0
-                time.sleep(min(2 ** attempt, 30))
+                time.sleep(min(1.0 + attempt, 20))
                 continue
             if r.status_code == 404:
                 raise NotFound(path)
             if r.status_code != 200:
                 raise RuntimeError(f"HTTP {r.status_code} {path} {params}: {r.text[:200]}")
             self._ok_streak += 1
-            if self._ok_streak >= 40 and self.interval > self.floor:
+            if self._ok_streak >= 30 and self.interval > self.floor:
                 self.interval = max(self.floor, self.interval * 0.9)
                 self._ok_streak = 0
             return r.json()
@@ -300,7 +300,7 @@ def derive_report_date(kind, ev, mkts, call_dates, company):
 
     if kind == "mention":
         if derived and sub_d and sub_d != derived:
-            notes.append(f"ANOMALY: event sub_title says {sub_d} but the markets closed on {derived}; the call was held on {derived}, sub_title is stale")
+            notes.append(f"ANOMALY: event sub_title says {sub_d} but the markets closed on {derived} (the event happened then); sub_title is the date first announced")
         elif not sub_d:
             notes.append("event sub_title has no parsable date")
         if derived and suf_d and suf_d != derived:
@@ -466,6 +466,55 @@ def pull_minutes(api: Api, m: dict, v: Route, start_ts: int, end_ts: int) -> tup
     return fetched, len(days)
 
 
+def market_window(m: dict, now: int) -> tuple[int, int]:
+    """[open_time, min(now, close_time + 1 day)). A few markets settle later than their stated close_time, so the
+    later of the two is used."""
+    opened = ts_of(m.get("open_time")) or ts_of(m.get("created_time"))
+    closed = ts_of(m.get("close_time")) or now
+    settled = ts_of(m.get("settlement_ts")) or 0
+    return opened, min(now, max(closed, settled) + DAY)
+
+
+BATCH_TICKERS = 6  # /markets/candlesticks allows 10,000 candles across all tickers: 6 tickers x (1 day + 1 min)
+
+
+def prefetch_live(api: Api, company: str, plans: list[dict], now: int) -> None:
+    """Minute candles for markets served by the LIVE endpoints, several markets per request: one request per
+    (UTC day, up to 6 markets) instead of one per market per 3 days. Same data as the single-market endpoint.
+    Whatever is not stored here (e.g. the batch endpoint is unavailable) is picked up per market by process()."""
+    need: dict[str, list[dict]] = {}
+    for p in plans:
+        if p["route"].hist:
+            continue
+        m = p["market"]
+        meta, raw = build_meta(p, company)
+        cs.save_contract(meta, raw)  # write_minutes() needs the meta file to exist
+        a, b = market_window(m, now)
+        for d in cs.days_to_fetch(VENUE, m["ticker"], a, b):
+            need.setdefault(d, []).append(p)
+    for d in sorted(need):  # oldest day first, so an interrupted run leaves a clean prefix
+        a, b = cs.day_start(d) - 60, min(cs.day_start(d) + DAY, now)  # a minute early: keep a candle ending at 00:00
+        for i in range(0, len(need[d]), BATCH_TICKERS):
+            group = need[d][i:i + BATCH_TICKERS]
+            try:
+                j = api.get("/markets/candlesticks", market_tickers=",".join(g["market"]["ticker"] for g in group),
+                            start_ts=a, end_ts=b, period_interval=1)
+            except (NotFound, RuntimeError) as e:
+                print(f"  batch candlesticks failed for {d} ({e}); falling back to one request per market")
+                return
+            got = {x["market_ticker"]: x.get("candlesticks") or [] for x in j.get("markets") or []}
+            for g in group:
+                tid = g["market"]["ticker"]
+                if tid not in got:  # not served as a live market: leave the day for the per-market path
+                    continue
+                cols = candle_cols(got[tid])
+                cs.write_minutes(VENUE, tid, cols, [d])
+                pre = g.setdefault("pre", {"n": 0, "ba": 0, "days": 0})
+                pre["n"] += len(cols["t"])
+                pre["ba"] += sum(1 for x, y in zip(cols["bid"], cols["ask"]) if x is not None and y is not None)
+                pre["days"] += 1
+
+
 def trade_row(tr: dict):
     side = (tr.get("taker_side") or "").lower()
     return (ts_of(tr["created_time"]), tr["created_time"], dollars(tr, "yes_price"), qty(tr, "count"),
@@ -500,20 +549,18 @@ def pull_trades(api: Api, m: dict, v: Route, opened: int) -> dict:
 
 
 # ----------------------------------------------------------------------------- one contract
-def process(api: Api, p: dict, company: str, cutoff: dict, args, now: int) -> dict:
+def process(api: Api, p: dict, company: str, args, now: int) -> dict:
     m = p["market"]
     tid = m["ticker"]
     req0 = api.n
-    old = cs.load_meta(VENUE, tid) or {}
+    old = p["prev"]  # meta as it was BEFORE this run (prefetch_live() may already have rewritten the file)
     meta, raw = build_meta(p, company)
     cs.save_contract(meta, raw)
-    v = Route(m, p["series"]["ticker"], p["sources"], cutoff)
+    v = p["route"]
 
-    opened = ts_of(m.get("open_time")) or ts_of(m.get("created_time"))
-    closed = ts_of(m.get("close_time")) or now
-    settled = ts_of(m.get("settlement_ts")) or 0
-    end = min(now, max(closed, settled) + DAY)  # a few markets settle later than their stated close_time
+    opened, end = market_window(m, now)
     new, n_days = pull_minutes(api, m, v, opened, end)
+    pre = p.get("pre") or {"n": 0, "ba": 0, "days": 0}
 
     trades_note = "skipped (--no-trades)"
     if not args.no_trades:
@@ -528,11 +575,13 @@ def process(api: Api, p: dict, company: str, cutoff: dict, args, now: int) -> di
     cs.compact_parquet(VENUE, tid)
 
     stored = cs.load_meta(VENUE, tid)
-    n = len(new["t"])
-    ba = sum(1 for b, a in zip(new["bid"], new["ask"]) if b is not None and a is not None)
-    return {"id": tid, "points": stored["nPoints"], "new": n, "ba": ba, "days": n_days, "req": api.n - req0,
+    n = len(new["t"]) + pre["n"]
+    ba = pre["ba"] + sum(1 for b, a in zip(new["bid"], new["ask"]) if b is not None and a is not None)
+    days = n_days + pre["days"]
+    batched = f", {pre['days']} via batch" if pre["days"] else ""
+    return {"id": tid, "points": stored["nPoints"], "new": n, "ba": ba, "days": days, "req": api.n - req0,
             "line": f"{meta['status']}{'/' + meta['outcome'] if meta['outcome'] else ''} | {stored['nPoints']} pts "
-                    f"(+{n} new, bid&ask {ba}/{n}, {n_days} days asked) | trades {trades_note} | {api.n - req0} req"}
+                    f"(+{n} new, bid&ask {ba}/{n}, {days} days asked{batched}) | trades {trades_note} | {api.n - req0} req"}
 
 
 # ----------------------------------------------------------------------------- CLI
@@ -561,8 +610,9 @@ def main():
     ap.add_argument("--since", default="2024-01-01", help="skip markets that closed before this date (YYYY-MM-DD)")
     ap.add_argument("--max-markets", type=int, help="stop after N markets (for testing)")
     ap.add_argument("--no-trades", action="store_true", help="skip the trade tape")
+    ap.add_argument("--no-batch", action="store_true", help="fetch open markets' candles one market at a time (default: batched)")
     ap.add_argument("--dry-run", action="store_true", help="list series / events / markets and derived report dates; write nothing")
-    ap.add_argument("--sleep", type=float, default=0.4, help="seconds between requests (default 0.4; Kalshi allows only ~2-3 per second)")
+    ap.add_argument("--sleep", type=float, default=0.5, help="seconds between requests (default 0.5; Kalshi allows only ~2 per second, more gets HTTP 429)")
     args = ap.parse_args()
 
     company = args.ticker.upper()
@@ -585,12 +635,18 @@ def main():
         return
 
     now = cs.now_ts()
+    for p in plans:
+        p["prev"] = cs.load_meta(VENUE, p["market"]["ticker"]) or {}
+        p["route"] = Route(p["market"], p["series"]["ticker"], p["sources"], cutoff)
     done, failed = [], []
     try:
+        if not args.no_batch:
+            prefetch_live(api, company, plans, now)
+            print(f"live candles prefetched, {api.n} requests so far", flush=True)
         for i, p in enumerate(plans, 1):
             tid = p["market"]["ticker"]
             try:
-                r = process(api, p, company, cutoff, args, now)
+                r = process(api, p, company, args, now)
                 done.append(r)
                 print(f"[{i}/{len(plans)}] {tid} | {r['line']}", flush=True)
             except Exception as e:  # keep going; the run is resumable
