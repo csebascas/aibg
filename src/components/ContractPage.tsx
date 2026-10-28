@@ -27,8 +27,8 @@ function useAsync<T>(key: string | null, fn: () => Promise<T>) {
 }
 
 const go = (m: Pick<ContractSummary, "venue" | "id">) => { window.location.hash = contractHash(m).slice(1); };
-const eventLabel = (ev: EventInfo, withYear: boolean) => (ev.date ? fmtDay(ev.date, withYear) : ev.title.slice(0, 24));
-const periodLabel = (date: string | null) => { const p = periodGuess(date); return p ? `${p} results (assumes calendar fiscal year)` : "report period unknown"; };
+/** "Q1 2026" for an Apr 2026 report (calendar fiscal year assumed); the exact date goes in the hover title. */
+const eventLabel = (ev: EventInfo) => periodGuess(ev.date) ?? ev.title.slice(0, 24);
 
 /** Outcome with an icon AND words (never color alone): beat = green ●, missed = red ✕, open = hollow ○. */
 function Outcome({ status, outcome, kind }: { status: string; outcome: "yes" | "no" | null; kind: string }) {
@@ -196,8 +196,6 @@ function EventChips({ series, current }: { series: SeriesInfo; current: EventInf
   }, [open]);
   useEffect(() => setOpen(false), [current.id]);
 
-  const years = new Set(series.events.map((e) => e.date?.slice(0, 4)));
-  const withYear = years.size > 1;
   const chips = series.events.slice(-CHIPS);
   const past = series.events.filter((e) => e.status === "resolved").reverse();
   const pastSelected = current.status === "resolved" && !chips.some((c) => c.id === current.id);
@@ -207,15 +205,15 @@ function EventChips({ series, current }: { series: SeriesInfo; current: EventInf
       {past.length > 0 && (
         <div className="cp-past" ref={wrap}>
           <button className="cp-chip" aria-expanded={open} aria-haspopup="true" aria-pressed={pastSelected} onClick={() => setOpen(!open)}>
-            {pastSelected ? eventLabel(current, withYear) : "Past"} <span aria-hidden>▾</span>
+            {pastSelected ? eventLabel(current) : "Past"} <span aria-hidden>▾</span>
           </button>
           {open && (
             <div className="cp-menu card" role="menu">
               <div className="cp-menu-h">All resolved reports (newest first) · dates are UTC</div>
               {past.map((e) => (
                 <a key={e.id} role="menuitem" className="cp-menu-item" href={contractHash(defaultMarket(e))} aria-current={e.id === current.id ? "true" : undefined}>
-                  <span className="d">{e.date ? fmtDay(e.date, true) : e.title}</span>
-                  <span className="p">{periodLabel(e.date)}</span>
+                  <span className="d">{eventLabel(e)}</span>
+                  <span className="p">{e.date ? fmtDay(e.date, true) : ""}</span>
                   <span className="o">{e.markets.length === 1 ? <Glyph status={e.status} outcome={e.outcome} kind={series.kind} /> : <span className="flag-open">{e.markets.length} markets</span>}</span>
                 </a>
               ))}
@@ -225,8 +223,8 @@ function EventChips({ series, current }: { series: SeriesInfo; current: EventInf
       )}
       {chips.map((e) => (
         <a key={e.id} className="cp-chip" href={contractHash(defaultMarket(e))} aria-current={e.id === current.id ? "true" : undefined}
-          title={`${e.date ?? ""} · ${periodLabel(e.date)}${e.status === "resolved" && e.markets.length === 1 ? (e.outcome === "yes" ? " · resolved Yes" : e.outcome === "no" ? " · resolved No" : "") : e.status === "resolved" ? "" : " · not resolved yet"}`}>
-          {eventLabel(e, withYear)}
+          title={`${fmtDay(e.date, true)}${e.status === "resolved" && e.markets.length === 1 ? (e.outcome === "yes" ? " · resolved Yes" : e.outcome === "no" ? " · resolved No" : "") : e.status === "resolved" ? "" : " · not resolved yet"}`}>
+          {eventLabel(e)}
           {e.markets.length === 1 && <span className={`g ${e.outcome === "yes" ? "yes" : e.outcome === "no" ? "no" : "open"}`} aria-label={e.outcome === "yes" ? "resolved Yes" : e.outcome === "no" ? "resolved No" : "not resolved"}>{e.outcome === "yes" ? "●" : e.outcome === "no" ? "✕" : "○"}</span>}
         </a>
       ))}
