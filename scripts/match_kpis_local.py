@@ -10,8 +10,9 @@ A Kalshi KPI "category" = one series + one metric code, e.g. KXHIMS:SUBS = every
 A workbook row matches a category when it names the same company (name or ticker, sheet name included) AND shares
 at least one metric word with the Kalshi title (deliveries ~ delivered, GMV ~ gross merchandise volume, ...).
 
-Prints the matches, writes every matching row to ~/client-data/kpi_matches.csv (outside the repo), and ends with
-one line of matched Kalshi categories. Those are public Kalshi tickers: paste that line back to choose what to pull.
+Prints ONLY Kalshi-side text and counts, never workbook text: a run typed into a Claude chat (`!` prefix) sends its
+output to the API. The matching rows themselves go only to ~/client-data/kpi_matches.csv (outside the repo); open
+that in Excel to weed out false matches. Ends with one line of matched Kalshi categories (public tickers) to paste back.
 """
 import argparse
 import csv
@@ -156,7 +157,7 @@ def main():
     for k in ranked:
         best = max(hits[k])
         print(f"{k:<28} {by_key[k]['title'][:52]:<52} {by_key[k]['events']:>2} event(s) on Kalshi | "
-              f"{len(hits[k])} row(s), best: {best[1]} r{best[2]}: {best[3][:90]}")
+              f"{len(hits[k])} matching row(s), best score {best[0]} (row {best[2]}; text in the CSV only)")
     OUT.parent.mkdir(parents=True, exist_ok=True)
     with OUT.open("w", newline="") as f:
         w = csv.writer(f)
