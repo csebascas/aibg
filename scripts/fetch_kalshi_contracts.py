@@ -8,6 +8,7 @@ tape: the candles' per-minute volume plus the market's volume field cover what t
     python scripts/fetch_kalshi_contracts.py --ticker HOOD --max-markets 5                 # quick test
     python scripts/fetch_kalshi_contracts.py --ticker AMD --series KXEARNINGSMENTIONAMD    # any series, any company
     python scripts/fetch_kalshi_contracts.py --ticker HOOD --since 2025-10-01
+    python scripts/fetch_kalshi_contracts.py --ticker TSLA --series KXTSLA --event KXTSLA-27APRDELIV   # one event only
 
 Run from the repo root. Resumable: finished UTC days are kept, so a second run (or a run after Ctrl-C) only
 asks for the days that were missing or still in progress. Only public series/market tickers and time ranges
@@ -585,6 +586,7 @@ def main():
     ap = argparse.ArgumentParser(description="Pull all Kalshi earnings-related contracts for one company into the local contract store.")
     ap.add_argument("--ticker", required=True, help="company ticker, e.g. HOOD (sets the meta ticker; with no --series uses the built-in map)")
     ap.add_argument("--series", nargs="+", help="Kalshi series tickers to pull, e.g. KXHOOD KXEARNINGSMENTIONHOOD")
+    ap.add_argument("--event", nargs="+", help="only these event tickers, e.g. KXTSLA-27APRDELIV (default: every event in the series)")
     ap.add_argument("--since", default="2024-01-01", help="skip markets that closed before this date (YYYY-MM-DD)")
     ap.add_argument("--max-markets", type=int, help="stop after N markets (for testing)")
     ap.add_argument("--no-batch", action="store_true", help="fetch open markets' candles one market at a time (default: batched)")
@@ -604,6 +606,8 @@ def main():
     print(f"historical cutoff: markets settled before {cutoff.get('market_settled_ts')}")
     plans = plan(api, company, series)
     plans = [p for p in plans if (ts_of(p["market"].get("close_time")) or since) >= since or map_status(p["market"])[0] == "open"]
+    if args.event:
+        plans = [p for p in plans if p["event"]["event_ticker"] in args.event]
     if args.max_markets:
         plans = plans[: args.max_markets]
     print_plan(plans)

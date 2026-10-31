@@ -27,8 +27,21 @@ function useAsync<T>(key: string | null, fn: () => Promise<T>) {
 }
 
 const go = (m: Pick<ContractSummary, "venue" | "id">) => { window.location.hash = contractHash(m).slice(1); };
-/** "Q1 2026" for an Apr 2026 report (calendar fiscal year assumed); the exact date goes in the hover title. */
-const eventLabel = (ev: EventInfo) => periodGuess(ev.date) ?? ev.title.slice(0, 24);
+/** The period an event covers: as stated in a Kalshi KPI title ("Q3 2026", "fiscal 2026", "in 2026", "before 2027"),
+ *  else guessed from the report date ("Q1 2026" for an Apr 2026 report, calendar fiscal year assumed). Kalshi's
+ *  fallback date is a backstop expiry months after the report, so the title wins. */
+function periodOf(ev: EventInfo): string | null {
+  let m;
+  if ((m = /\bQ([1-4])\b.*?\b(20\d\d)\b/.exec(ev.title))) return `Q${m[1]} ${m[2]}`;
+  if ((m = /\bfiscal (20\d\d)\b/i.exec(ev.title))) return `FY ${m[1]}`;
+  if ((m = /\b(?:in|by|during) (20\d\d)\b/i.exec(ev.title))) return m[1];
+  if ((m = /\bbefore (20\d\d)\b/i.exec(ev.title))) return String(+m[1] - 1);
+  return periodGuess(ev.date);
+}
+/** Chip label; the exact date goes in the hover title. */
+const eventLabel = (ev: EventInfo) => periodOf(ev) ?? ev.title.slice(0, 24);
+/** Hover text: the report date, or a plain note when only Kalshi's backstop close date is known. */
+const eventDate = (ev: EventInfo) => (ev.markets[0]?.reportDate ? fmtDay(ev.date, true) : "report date not known yet");
 
 /** Outcome with an icon AND words (never color alone): beat = green ●, missed = red ✕, open = hollow ○. */
 function Outcome({ status, outcome, kind }: { status: string; outcome: "yes" | "no" | null; kind: string }) {
@@ -223,7 +236,7 @@ function EventChips({ series, current }: { series: SeriesInfo; current: EventInf
       )}
       {chips.map((e) => (
         <a key={e.id} className="cp-chip" href={contractHash(defaultMarket(e))} aria-current={e.id === current.id ? "true" : undefined}
-          title={`${fmtDay(e.date, true)}${e.status === "resolved" && e.markets.length === 1 ? (e.outcome === "yes" ? " · resolved Yes" : e.outcome === "no" ? " · resolved No" : "") : e.status === "resolved" ? "" : " · not resolved yet"}`}>
+          title={`${eventDate(e)}${e.status === "resolved" && e.markets.length === 1 ? (e.outcome === "yes" ? " · resolved Yes" : e.outcome === "no" ? " · resolved No" : "") : e.status === "resolved" ? "" : " · not resolved yet"}`}>
           {eventLabel(e)}
           {e.markets.length === 1 && <span className={`g ${e.outcome === "yes" ? "yes" : e.outcome === "no" ? "no" : "open"}`} aria-label={e.outcome === "yes" ? "resolved Yes" : e.outcome === "no" ? "resolved No" : "not resolved"}>{e.outcome === "yes" ? "●" : e.outcome === "no" ? "✕" : "○"}</span>}
         </a>
