@@ -19,6 +19,7 @@ The team is not finance-heavy. Explain finance terms in plain words in UI copy a
    Do not upgrade a status without actually pulling data. Do not invent vendor URLs, prices or history dates; leave `url` empty if unknown.
 4. **Claude must never read client data.** Anything Claude reads is sent to Anthropic's API. Client files live outside the repo (e.g. `~/client-data/`), are loaded only through the browser upload on the Client correlation tab, and are blocked from Claude's tools by `.claude/settings.json`. Never paste real client rows into chat; never use browser automation on that tab. A CSP in `vite.config.ts` (`connect-src 'self'`) stops the page from sending anything off-machine, and `scripts/hooks/pre-commit` (enabled with `git config core.hooksPath scripts/hooks`) blocks data files and client column names from being committed. No Vercel/hosted deploys.
 5. Market-data APIs are public; scripts must not need secrets. If a vendor key is ever needed, read it from `.env` (git-ignored).
+6. The contract store (`public/data/contracts/`, public market data only) is shared through the team's Cloudflare R2 bucket with `scripts/sync_store.py` (R2 keys in `.env`). It only ever uploads `meta.json`, `raw.json` and `prices.parquet`; never widen that to other files.
 
 ## Commands
 
@@ -32,8 +33,11 @@ pip install -r scripts/requirements.txt
 python scripts/fetch_markets.py    # all Polymarket earnings markets -> public/data/markets.json + data/markets.parquet
 python scripts/pull_samples.py     # 1-min prices + trades for a few markets -> data/samples/*.parquet
 python scripts/fetch_priors.py     # Yes price 168/72/24/6h before each RESOLVED report -> public/data/priors.json
+python scripts/fetch_contracts.py --ticker HOOD   # every earnings contract of a company -> public/data/contracts/ (one prices.parquet each)
+python scripts/sync_store.py pull|push   # share the contract store via the team's R2 bucket
 python scripts/make_demo_client_file.py   # FAKE client-style file -> ~/client-data/demo_client.csv (to try the tab)
 git config core.hooksPath scripts/hooks   # one-time: enables the pre-commit data guard
+npm run check:estimates   # self-check for lib/estimates.ts (synthetic numbers only)
 ```
 
 Run Python scripts from the repo root.
@@ -70,6 +74,16 @@ Try it without client data: `python scripts/make_demo_client_file.py`, then choo
 
 Limits: the market only predicts an **EPS beat/miss** (Polymarket). The prior price is anchored to 00:00 UTC on the report date so it is always pre-report. Kalshi has no EPS beat/miss markets, so it is not in this test yet.
 
+## MScience estimates tab (hand entry, Kalshi KPI ladders)
+
+Answers: *at the moment MScience published an estimate, how far was it from consensus, the reported number and what the Kalshi ladder was pricing?* Built for entering data by hand when AI can't be used on client data.
+
+- **Timeline:** one row per Kalshi KPI event of the company (trading window from listing to report day). Each estimate is a purple ◆ at its publish time; drag it along its row (or arrow keys) and the charts re-read the market at that minute.
+- **Bars:** estimate vs consensus vs reported vs the market's middle guess (the strike where the ladder's chance of "above" crosses 50%, after forcing the ladder to be consistent), the % gap of each, and strike by strike the **cents on the dollar** gap = (price a Yes share is worth if the estimate is right) − (last Kalshi trade at that moment). Drag the estimate bar to try other values. Unreported events show the range the settled ladder implies.
+- **Placeholder model:** the estimate's implied price assumes a normal miss of "Typical miss" % (`impliedYes` in `lib/estimates.ts`). Swap it for whatever the team picks; the rest of the page doesn't care.
+- **CSV format** (Load / Save / template buttons): `ticker,kalshi_event,metric,as_of_utc,estimate,consensus,reported,unit,note,dummy`. `kalshi_event` = the event id in `index.json` (e.g. `KXTSLA-26OCTDELIV`). `as_of_utc` = when MScience published it: `2026-10-15T14:30Z`, `2026-10-15 14:30` (read as UTC) or a bare date (= 00:00 UTC, earliest possible). `unit` uses `parseUnit` (`COUNT (M)`, `USD (B)`, `%`); empty = same unit as the Kalshi strikes (deliveries in vehicles, cardholders in people, GMS in dollars, growth in % points). Import errors name the line and column, never the value.
+- **Client data handling:** rows live only in the tab's memory; nothing is written until Save CSV (to Downloads: move it to `~/client-data/`). No localStorage. Reloading clears it; switching tabs does not (App keeps the tab mounted once opened). Dummy rows are never saved. Claude may drive this tab in a browser **only on a fresh page load showing the dummy estimate**, never after real rows were typed or loaded.
+
 ## Layout
 
 ```
@@ -77,17 +91,19 @@ src/
   data/sources.ts        every data source (single source of truth for the table, timeline, planner)
   data/contracts.ts      contract types x venue coverage (yes / not-found / unchecked)
   data/findings.ts       things we verified, with proof links
-  data/sectors.ts        DRAFT ticker -> client coverage group map (confirm with client)
+  data/sectors.ts        DRAFT sector map: every Polymarket earnings ticker -> sector -> client coverage group (confirm with client); drives the Contract page sector picker
   data/sampleMarkets.ts  ~25 hand-checked markets shown before fetch_markets.py is run
   lib/rowStats.ts        per-report stats from 1-min prices: price at 168/72/24/6h, drift, coverage, Brier/log loss
   components/RowExplorer.tsx + MinuteChart.tsx   row-by-row view and the zoomable minute chart
   vite-pm-plugin.ts      dev-only local endpoint for 1-min Polymarket prices (repo root)
+  lib/estimates.ts       MScience estimate rows, CSV in/out, Kalshi ladder reads, implied median, cents-on-the-dollar gap (+ estimates.check.ts)
+  components/EstimatesPage.tsx + EstimateTimeline.tsx + EstimateBars.tsx   the MScience estimates tab
   lib/analysis.ts        Brier/skill/AUC, cross-validated logistic models, paired test, likelihood-ratio tests, calibration
   lib/clientSchema.ts    client file column names + date/ticker normalisers (names only, never values)
   lib/score.ts           P1/P2 scores, history months, earnings seasons
   lib/sort.ts            multi-column sort (shift-click adds tie-breakers)
   lib/markets.ts         EarningsMarket type + slug parser (mirror of parse_slug in fetch_markets.py)
-  components/            one file per tab + CompareView + ui.tsx (shared bits)
+  components/            one file per tab + CompareView + ui.tsx (shared bits); Settings.tsx = gear-icon page holding Data sources, History coverage, Budget planner, Verified findings, theme
 scripts/                 Python data pulls (requests + pandas + pyarrow)
 ```
 
@@ -112,6 +128,7 @@ Stack: Vite 5, React 18, TypeScript (strict), plain CSS with tokens in `src/styl
 - Add a source: append to `SOURCES` in `src/data/sources.ts`; everything else derives from it.
 - Charts follow the repo's palette: Polymarket = `--pm` (blue), Kalshi = `--kalshi` (orange). **Orange means Kalshi only.** Outcomes: beat = `--good` green ● / `flag-beat`, missed = `--bad` red ✕ / `flag-miss`, open/unknown = hollow blue ○ / `flag-open` muted. Neutral gray (`--axis`, `--muted`) for report-day band and horizon markers. Purple `--client` = the client's own data dates. Every chart carries a `.legend` key with swatch + words. Never color alone: pair with a label or icon. One y-axis per chart. Hover tooltips on charts.
 - Keep `parseSlug` (TS) and `parse_slug` (Python) in sync.
+- The contract store (`scripts/contract_store.py`) keeps minute prices and the venue's volume field only. No trade tapes: the study doesn't use them and they cost storage.
 - After UI changes, run `npm run build` and look at the page.
 
 ## Backlog (good next tasks)
