@@ -554,3 +554,9 @@ table.grid { width: 100%; border-collapse: collapse; font-variant-numeric: tabul
   .st-link { padding: 5px 10px; border: 1px solid var(--border); }
   .st-row { flex-direction: column; align-items: flex-start; gap: 10px; }
 }
+
+/* MScience estimates: all-events summary */
+.es-sum { display: grid; grid-template-columns: repeat(auto-fit, minmax(230px, 1fr)); gap: 12px; margin: 10px 0 12px; }
+.es-stat { border: 1px solid var(--grid); border-radius: 8px; padding: 10px 12px; display: grid; gap: 2px; align-content: start; }
+.es-big { font-size: 28px; font-weight: 650; font-variant-numeric: tabular-nums; line-height: 1.15; }
+.es-dot { display: inline-block; width: 9px; height: 9px; border-radius: 50%; margin-right: 4px; }

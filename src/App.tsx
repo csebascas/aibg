@@ -16,7 +16,7 @@ const TABS = [
   { id: "ticker", label: "Ticker lookup", title: "One ticker, every source", blurb: "Pull Polymarket and Kalshi free, plus whichever paid vendors have a key in .env, for a single company. Run scripts/fetch_ticker.py TICKER to cache a new one." },
   { id: "event", label: "Earnings deep dive", title: "One finalized report, every source, on a graph", blurb: "Picks the most recent RESOLVED earnings report (never an open one) and charts price/order flow around it from every source. Run scripts/fetch_event.py TICKER to cache a new one." },
   { id: "correlation", label: "Client correlation", title: "Correlate your own data against the market, privately", blurb: "Upload a CSV and see how it correlates with market prices/outcomes. The file is parsed entirely in your browser -- it is never sent anywhere." },
-  { id: "estimates", label: "MScience estimates", title: "MScience estimates against the market", blurb: "Type or load MScience's KPI estimates with the time they were published, see them on the Kalshi contract timeline, and compare each one with what the market priced at that moment. Everything stays in this browser tab; nothing is uploaded." },
+  { id: "estimates", label: "MScience estimates", title: "MScience estimates against the market", blurb: "MScience estimates vs the Kalshi market and the reported number. Stays in this browser tab; nothing is uploaded." },
 ] as const;
 type TabId = (typeof TABS)[number]["id"] | "settings";
 // old tab links now open their Settings section

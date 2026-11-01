@@ -32,6 +32,9 @@ export interface Estimate {
 
 // ── units ──
 
+/** True when the contract's strikes are themselves percentages ("Above 10%", e.g. growth rates). Misses on these are shown in points. */
+export const isPercentEvent = (markets: ContractSummary[]) => markets.some((m) => /%/.test(m.strikeLabel ?? ""));
+
 /** Multiplier from the row's unit to the Kalshi strike unit; null when the label is not recognised (never guessed). */
 export function unitScale(unit: string): number | null {
   return unit.trim() === "" ? 1 : parseUnit(unit)?.scale ?? null;

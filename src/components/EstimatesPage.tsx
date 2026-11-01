@@ -8,6 +8,8 @@ import { type EventInfo, fmtDuration, fmtNum, fmtUtc, seriesOfTicker, tickersOf 
 import { useAsync } from "./ContractPage";
 import { EstimateBars } from "./EstimateBars";
 import { EstimateTimeline } from "./EstimateTimeline";
+import { EstimateSummary } from "./EstimateSummary";
+import { dummyDataset } from "../lib/estimateStats";
 
 // MScience estimates are CLIENT DATA (CLAUDE.md rule 4): rows live in React state only, never in web storage, never logged,
 // and leave this tab only through the Save CSV download the user clicks.
@@ -65,6 +67,11 @@ function Workspace({ kpi, route }: { kpi: ContractSummary[]; route: string }) {
   try { want = decodeURIComponent(route); } catch { /* bad escape: fall back to the default event */ }
   const { ticker, event } = byEvent.get(want) ?? byEvent.get(want.toUpperCase()) ?? byEvent.get(dflt)!;
   const eventId = event.id;
+
+  // every Kalshi KPI event of every company: the dummy dataset and the all-events summary span all of them
+  const allLanes = useMemo(() => lanesOf([...byEvent.values()].map((v) => v.event)), [byEvent]);
+  const marketsByEvent = useMemo(() => new Map([...byEvent].map(([id, v]) => [id, v.event.markets])), [byEvent]);
+  const labelOf = useMemo(() => { const m = new Map(allLanes.map((l) => [l.event.id, l.label])); return (id: string) => m.get(id) ?? id; }, [allLanes]);
 
   const events = useMemo(() => seriesOfTicker(kpi, ticker).flatMap((s) => s.events), [kpi, ticker]);
   const lanes = useMemo(() => lanesOf(events), [events]);
@@ -143,6 +150,14 @@ function Workspace({ kpi, route }: { kpi: ContractSummary[]; route: string }) {
     }
     setMsg({ loaded: got.length, errors, missing: [...new Set(got.filter((r) => !byEvent.has(r.eventId)).map((r) => r.eventId))] });
   };
+  // invented rows for every settled event, in the real CSV shape; replaces earlier dummies, never touches real rows
+  const loadDummy = () => {
+    const d = dummyDataset(allLanes, newId);
+    const covered = new Set(d.map((r) => r.eventId));
+    // only swap dummies for the events being filled in: the event you are looking at stays on screen, and the summary above updates
+    setRows((rs) => [...rs.filter((r) => !(r.dummy && covered.has(r.eventId))), ...d]);
+  };
+  const clearDummy = () => setRows((rs) => rs.filter((r) => !r.dummy));
   // dummies stay out of the saved file so invented numbers never sit next to real MScience rows
   const save = () => { download(`mscience_estimates_${new Date().toISOString().slice(0, 10)}.csv`, estimatesToCsv(rows.filter((r) => !r.dummy))); setDirty(false); };
   const template = () => { if (lane && rungs?.length) download("mscience_estimates_template.csv", estimatesToCsv([dummyEstimate(lane, rungs, now)])); };
@@ -160,6 +175,14 @@ function Workspace({ kpi, route }: { kpi: ContractSummary[]; route: string }) {
 
   return (
     <div className="es">
+      <div className="es-picker card">
+        <b>Dummy data</b>
+        <button className="btn" onClick={loadDummy} title="Made-up estimate, consensus and reported number for each settled event. Never saved.">Load dummy dataset</button>
+        <button className="btn" onClick={clearDummy} disabled={!rows.some((r) => r.dummy)}>Clear dummy rows</button>
+      </div>
+
+      <EstimateSummary rows={rows} markets={marketsByEvent} labelOf={labelOf} onOpen={pick} />
+
       <div className="es-picker card">
         <label className="es-pick">
           <span className="label-sm">Company</span>
@@ -186,25 +209,15 @@ function Workspace({ kpi, route }: { kpi: ContractSummary[]; route: string }) {
       <div className="es-grid">
         <aside className="es-side">
           <section className="card card-pad">
-            <h4 className="es-h">Market at this moment</h4>
+            <h4 className="es-h">Market when MScience published</h4>
             {!row ? <p className="label-sm es-p">Pick an estimate to see what the market showed when it was published.</p>
               : !reads ? <p className="label-sm es-p">{ladderQ.error ? "Prices did not load." : "Loading prices…"}</p>
               : (
                 <p className="es-p">
-                  Published {fmtUtc(row.asOf)}. {traded} of {reads.length} strikes had a trade by then
-                  {oldest !== null && <>; the oldest last trade was <span className={oldest > 360 * 60 ? "flag-warn" : undefined}>{fmtDuration(oldest / 60)} old</span></>}.
+                  {fmtUtc(row.asOf)}. {traded} of {reads.length} strikes had traded
+                  {oldest !== null && <>; oldest trade <span className={oldest > 360 * 60 ? "flag-warn" : undefined}>{fmtDuration(oldest / 60)} old</span></>}.
                 </p>
               )}
-            <p className="label-sm es-p">A strike is one &ldquo;Above X?&rdquo; Yes/No question in the ladder. A strike nobody had traded has no price yet, and an old last trade may no longer match what traders thought.</p>
-          </section>
-          <section className="card card-pad">
-            <label className="es-sigma">
-              <span className="es-h">Typical miss (%)</span>
-              <input className="num" type="number" step={0.5} min={0.1} max={100} value={sigmaText} aria-label="Typical miss in percent"
-                onChange={(e) => { setSigmaText(e.target.value); const n = Number(e.target.value); if (e.target.value !== "" && n >= 0.1 && n <= 100) setSigmaPct(n / 100); }}
-                onBlur={() => setSigmaText(String(+(sigmaPct * 100).toFixed(2)))} />
-            </label>
-            <p className="label-sm es-p">How far MScience&rsquo;s estimates usually land from the reported number. Sets how confident the estimate&rsquo;s implied prices are. Placeholder until the team picks a statistical method.</p>
           </section>
         </aside>
         <div className="es-main">
@@ -228,7 +241,16 @@ function Workspace({ kpi, route }: { kpi: ContractSummary[]; route: string }) {
             <div className="card card-pad cp-msg label-sm">No estimate for this event yet. Use &ldquo;Add estimate&rdquo; below or load a CSV.</div>
           ) : (
             <EstimateBars row={row} values={values!} reads={reads} marketMedian={impliedMedian(reads)} settled={settledRange(event.markets)} sigmaPct={sigmaPct}
-              onChangeEstimate={(v) => { if (scale) update(row.id, { estimate: +(v / scale).toPrecision(6) }, false); }} />
+              onChangeEstimate={(v) => { if (scale) update(row.id, { estimate: +(v / scale).toPrecision(6) }, false); }}
+              sigmaControl={
+                <label className="es-sigma">
+                  <span className="es-h">Typical miss (%)</span>
+                  <input className="num" type="number" step={0.5} min={0.1} max={100} value={sigmaText} aria-label="Typical miss in percent"
+                    onChange={(e) => { setSigmaText(e.target.value); const n = Number(e.target.value); if (e.target.value !== "" && n >= 0.1 && n <= 100) setSigmaPct(n / 100); }}
+                    onBlur={() => setSigmaText(String(+(sigmaPct * 100).toFixed(2)))} />
+                  <span className="label-sm"> how far MScience usually lands from reported. Placeholder until the team picks a method.</span>
+                </label>
+              } />
           )}
         </div>
 
@@ -248,9 +270,7 @@ function Workspace({ kpi, route }: { kpi: ContractSummary[]; route: string }) {
             <button className="btn" onClick={template} disabled={!lane || !rungs?.length}>Download template</button>
           </div>
         </div>
-        <p className="label-sm es-privacy">
-          Estimates you type or load live only in this tab&rsquo;s memory. Nothing is saved until you click Save CSV, and the page cannot send anything off this machine. Keep the files in ~/client-data/, never in the repo. Reloading the page clears them; switching tabs does not. Dummy rows are never saved.
-        </p>
+        <p className="label-sm es-privacy">Rows stay in this tab only; nothing is saved until you click Save CSV (keep files in ~/client-data/). Dummy rows are never saved.</p>
 
         {msg && (
           <div className="es-msg" role="status">

@@ -2,6 +2,7 @@ import { type ReactNode, useId, useRef, useState } from "react";
 import { type Estimate, type RungRead, type StrikeEdge, type impliedMedian, type settledRange, edgeAt } from "../lib/estimates";
 import { niceTicks, useWidth } from "./ContractChart";
 import { fmtDuration, fmtNum, fmtUtc, marketLabel } from "./contractNav";
+import { LadderCard } from "./EstimateLadder";
 
 export interface EstimateBarsProps {
   /** The selected row (for labels: metric, asOf, dummy flag). */
@@ -17,6 +18,8 @@ export interface EstimateBarsProps {
   sigmaPct: number;
   /** Drag the estimate bar: the new estimate in strike units. */
   onChangeEstimate: (value: number) => void;
+  /** The "typical miss" input, shown inside the collapsed Advanced section next to the chart that uses it. */
+  sigmaControl?: ReactNode;
 }
 
 type Dom = [number, number];
@@ -113,10 +116,10 @@ function ValuesCard({ row, values, marketMedian: mm, settled, onChangeEstimate }
     mm
       ? {
           kind: "market", color: "var(--kalshi)", v: mm.value, open, note: "", val: `${open ? (open > 0 ? "≥ " : "≤ ") : ""}${fmtNum(mm.value, 3)}`,
-          label: open ? `Kalshi market's middle guess: ${open > 0 ? "above the top strike (≥" : "below the lowest strike (≤"} ${fmtNum(mm.value)})` : "Kalshi market's middle guess",
+          label: open ? `Market expected value: ${open > 0 ? "above the top strike (≥" : "below the lowest strike (≤"} ${fmtNum(mm.value)})` : "Market expected value",
           tip: `The strike where the market's chance of "above" crosses 50%, found between the two strikes around it.${open ? ` Here it never crosses inside the ladder, so the real middle guess is ${open > 0 ? "above the top" : "below the lowest"} strike.` : ""}`,
         }
-      : { kind: "market", label: "Kalshi market's middle guess", color: "var(--kalshi)", v: null, note: "no trades yet at that moment", val: "", tip: "" },
+      : { kind: "market", label: "Market expected value", color: "var(--kalshi)", v: null, note: "no trades yet at that moment", val: "", tip: "" },
   ];
 
   // the zero line of the difference panel: reported, else the middle of the settled range, else consensus
@@ -183,7 +186,7 @@ function ValuesCard({ row, values, marketMedian: mm, settled, onChangeEstimate }
       <div key={mode} style={{ minWidth: 0 }}>
         {head(diff ? `Difference vs ${R!.name}` : "Values", diff ? `Zero line = ${R!.name} (${fmtNum(R!.v, 3)}). ▲ higher than it, ▼ lower than it.` : "Bars start at zero; the number is printed at the end of each bar.")}
         <div className="cp-chart">
-          <svg width={pw} height={H} viewBox={`0 0 ${pw} ${H}`} role="group" aria-label={diff ? `Each value as a percent difference from ${R!.name}` : "Estimate, consensus, reported and Kalshi middle guess as bars"}>
+          <svg width={pw} height={H} viewBox={`0 0 ${pw} ${H}`} role="group" aria-label={diff ? `Each value as a percent difference from ${R!.name}` : "Estimate, consensus, reported and market expected value as bars"}>
             <defs>
               <pattern id={hid + mode} width={6} height={6} patternUnits="userSpaceOnUse" patternTransform="rotate(45)">
                 <line x1={0} y1={0} x2={0} y2={6} stroke="var(--ink-2)" strokeWidth={2.5} />
@@ -269,10 +272,8 @@ function ValuesCard({ row, values, marketMedian: mm, settled, onChangeEstimate }
 
   return (
     <div className="card card-pad">
-      <h4 className="cp-h">Estimate vs consensus vs reported vs market</h4>
-      <p className="cp-p">
-        How far MScience's estimate sits from the analyst consensus, from the number the company reported, and from the Kalshi market's middle guess (the strike where the market's chance of "above" crosses 50%), as of {fmtUtc(row.asOf)}.
-      </p>
+      <h4 className="cp-h">Numbers side by side</h4>
+      <p className="cp-p">Each number as of {fmtUtc(row.asOf)}. Right side: % off the reported number (+ above it, − below it).</p>
       <div ref={wrapRef} style={{ display: "grid", gridTemplateColumns: wide ? "minmax(0,1fr) minmax(0,1fr)" : "minmax(0,1fr)", gap: "14px 24px" }}>
         {w > 0 && <>{panel("vals")}{panel("diff")}</>}
       </div>
@@ -281,8 +282,8 @@ function ValuesCard({ row, values, marketMedian: mm, settled, onChangeEstimate }
         <span><i style={sw("var(--plain)")} /> Consensus</span>
         <span><i style={sw("var(--ink-2)")} /> Reported</span>
         {range && <span><i style={{ height: 10, border: "1px solid var(--ink-2)", background: "repeating-linear-gradient(45deg, var(--ink-2) 0 2px, transparent 2px 5px)" }} /> Hatched: reported number worked out from which Kalshi strikes settled Yes or No</span>}
-        <span><i style={sw("var(--kalshi)")} /> Kalshi market's middle guess</span>
-        {open && <span>→ Arrow: the middle guess is beyond the strikes on the ladder</span>}
+        <span><i style={sw("var(--kalshi)")} /> Market expected value</span>
+        {open && <span>→ Arrow: outside the strike range</span>}
         {R && <span>▲ ▼ Right panel: higher / lower than {R.name}</span>}
       </div>
     </div>
@@ -414,8 +415,15 @@ function CentsCard({ row, values, reads, sigmaPct }: EstimateBarsProps) {
 export function EstimateBars(props: EstimateBarsProps) {
   return (
     <div style={{ display: "grid", gap: 16 }}>
+      <LadderCard {...props} />
       <ValuesCard {...props} />
-      <CentsCard {...props} />
+      <details className="card card-pad">
+        <summary className="cp-h" style={{ cursor: "pointer", margin: 0 }}>Advanced: price gap at each strike</summary>
+        <div style={{ display: "grid", gap: 12, marginTop: 12 }}>
+          {props.sigmaControl}
+          <CentsCard {...props} />
+        </div>
+      </details>
     </div>
   );
 }
