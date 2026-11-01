@@ -342,6 +342,8 @@ table.grid { width: 100%; border-collapse: collapse; font-variant-numeric: tabul
 .cp-chip:hover { text-decoration: none; background: color-mix(in srgb, var(--surface-2) 70%, var(--axis)); }
 .cp-chip[aria-current="true"], .cp-chip[aria-pressed="true"] { background: var(--ink); color: var(--page); }
 .cp-chip .g { font-size: 11px; font-weight: 700; }
+.cp-chips.tight { margin: 0; gap: 4px; }
+.cp-chip.sm { padding: 3px 9px; font-size: 12.5px; gap: 4px; }
 .cp-chip .g.yes { color: var(--good-ink); }
 .cp-chip .g.no { color: var(--bad); }
 .cp-chip .g.open { color: var(--muted); }
