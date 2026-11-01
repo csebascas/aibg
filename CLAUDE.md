@@ -37,6 +37,7 @@ python scripts/fetch_contracts.py --ticker HOOD   # every earnings contract of a
 python scripts/sync_store.py pull|push   # share the contract store via the team's R2 bucket
 python scripts/make_demo_client_file.py   # FAKE client-style file -> ~/client-data/demo_client.csv (to try the tab)
 git config core.hooksPath scripts/hooks   # one-time: enables the pre-commit data guard
+npm run check:estimates   # self-check for lib/estimates.ts (synthetic numbers only)
 ```
 
 Run Python scripts from the repo root.
@@ -73,6 +74,16 @@ Try it without client data: `python scripts/make_demo_client_file.py`, then choo
 
 Limits: the market only predicts an **EPS beat/miss** (Polymarket). The prior price is anchored to 00:00 UTC on the report date so it is always pre-report. Kalshi has no EPS beat/miss markets, so it is not in this test yet.
 
+## MScience estimates tab (hand entry, Kalshi KPI ladders)
+
+Answers: *at the moment MScience published an estimate, how far was it from consensus, the reported number and what the Kalshi ladder was pricing?* Built for entering data by hand when AI can't be used on client data.
+
+- **Timeline:** one row per Kalshi KPI event of the company (trading window from listing to report day). Each estimate is a purple ◆ at its publish time; drag it along its row (or arrow keys) and the charts re-read the market at that minute.
+- **Bars:** estimate vs consensus vs reported vs the market's middle guess (the strike where the ladder's chance of "above" crosses 50%, after forcing the ladder to be consistent), the % gap of each, and strike by strike the **cents on the dollar** gap = (price a Yes share is worth if the estimate is right) − (last Kalshi trade at that moment). Drag the estimate bar to try other values. Unreported events show the range the settled ladder implies.
+- **Placeholder model:** the estimate's implied price assumes a normal miss of "Typical miss" % (`impliedYes` in `lib/estimates.ts`). Swap it for whatever the team picks; the rest of the page doesn't care.
+- **CSV format** (Load / Save / template buttons): `ticker,kalshi_event,metric,as_of_utc,estimate,consensus,reported,unit,note,dummy`. `kalshi_event` = the event id in `index.json` (e.g. `KXTSLA-26OCTDELIV`). `as_of_utc` = when MScience published it: `2026-10-15T14:30Z`, `2026-10-15 14:30` (read as UTC) or a bare date (= 00:00 UTC, earliest possible). `unit` uses `parseUnit` (`COUNT (M)`, `USD (B)`, `%`); empty = same unit as the Kalshi strikes (deliveries in vehicles, cardholders in people, GMS in dollars, growth in % points). Import errors name the line and column, never the value.
+- **Client data handling:** rows live only in the tab's memory; nothing is written until Save CSV (to Downloads: move it to `~/client-data/`). No localStorage. Reloading clears it; switching tabs does not (App keeps the tab mounted once opened). Dummy rows are never saved. Claude may drive this tab in a browser **only on a fresh page load showing the dummy estimate**, never after real rows were typed or loaded.
+
 ## Layout
 
 ```
@@ -85,6 +96,8 @@ src/
   lib/rowStats.ts        per-report stats from 1-min prices: price at 168/72/24/6h, drift, coverage, Brier/log loss
   components/RowExplorer.tsx + MinuteChart.tsx   row-by-row view and the zoomable minute chart
   vite-pm-plugin.ts      dev-only local endpoint for 1-min Polymarket prices (repo root)
+  lib/estimates.ts       MScience estimate rows, CSV in/out, Kalshi ladder reads, implied median, cents-on-the-dollar gap (+ estimates.check.ts)
+  components/EstimatesPage.tsx + EstimateTimeline.tsx + EstimateBars.tsx   the MScience estimates tab
   lib/analysis.ts        Brier/skill/AUC, cross-validated logistic models, paired test, likelihood-ratio tests, calibration
   lib/clientSchema.ts    client file column names + date/ticker normalisers (names only, never values)
   lib/score.ts           P1/P2 scores, history months, earnings seasons

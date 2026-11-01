@@ -19,7 +19,7 @@ export function viewFor(r: Range, firstT: number, lastT: number): [number, numbe
 
 const PAD_L = 8, PAD_R = 50, PAD_T = 14, PAD_B = 26;
 
-function useWidth(ref: React.RefObject<HTMLElement>) {
+export function useWidth(ref: React.RefObject<HTMLElement>) {
   const [w, setW] = useState(0);
   useLayoutEffect(() => {
     const el = ref.current;
@@ -33,7 +33,7 @@ function useWidth(ref: React.RefObject<HTMLElement>) {
   return w;
 }
 
-function niceTicks(lo: number, hi: number, n: number): number[] {
+export function niceTicks(lo: number, hi: number, n: number): number[] {
   const raw = (hi - lo) / n, mag = 10 ** Math.floor(Math.log10(raw || 1));
   const step = [1, 2, 2.5, 5, 10].map((m) => m * mag).find((s) => s >= raw) ?? raw;
   const out: number[] = [];
@@ -42,14 +42,14 @@ function niceTicks(lo: number, hi: number, n: number): number[] {
 }
 
 const TSTEPS = [60, 300, 900, 1800, 3600, 3 * 3600, 6 * 3600, 12 * 3600, 86400, 2 * 86400, 3 * 86400, 7 * 86400, 14 * 86400, 30 * 86400, 90 * 86400];
-function timeTicks(t0: number, t1: number, maxN: number) {
+export function timeTicks(t0: number, t1: number, maxN: number) {
   const span = t1 - t0;
   const step = TSTEPS.find((s) => span / s <= maxN) ?? TSTEPS[TSTEPS.length - 1];
   const ticks: number[] = [];
   for (let k = Math.ceil(t0 / step) * step; k <= t1; k += step) ticks.push(k);
   return { step, ticks };
 }
-const tickLabel = (t: number, step: number, withYear: boolean) => {
+export const tickLabel = (t: number, step: number, withYear: boolean) => {
   const iso = new Date(t * 1000).toISOString();
   return step >= 86400 || t % 86400 === 0 ? fmtDay(iso.slice(0, 10), withYear) : iso.slice(11, 16);
 };

@@ -1,6 +1,6 @@
 // Pure helpers for the Contracts tab: group the flat index into company -> series -> event -> market,
 // pick defaults, and format numbers/dates. No React here.
-import type { ContractKind, ContractSummary, Venue } from "../lib/contracts";
+import { type ContractKind, type ContractSummary, type Venue, periodGuess } from "../lib/contracts";
 
 export interface EventInfo {
   id: string;
@@ -52,6 +52,18 @@ export function seriesOfTicker(index: ContractSummary[], ticker: string): Series
   });
   out.sort((a, b) => (a.venue === b.venue ? 0 : a.venue === "polymarket" ? -1 : 1) || KIND_ORDER[a.kind] - KIND_ORDER[b.kind] || a.title.localeCompare(b.title));
   return out;
+}
+
+/** The period an event covers: as stated in a Kalshi KPI title ("Q3 2026", "fiscal 2026", "in 2026", "before 2027"),
+ *  else guessed from the report date ("Q1 2026" for an Apr 2026 report, calendar fiscal year assumed). Kalshi's
+ *  fallback date is a backstop expiry months after the report, so the title wins. */
+export function periodOf(ev: EventInfo): string | null {
+  let m;
+  if ((m = /\bQ([1-4])\b.*?\b(20\d\d)\b/.exec(ev.title))) return `Q${m[1]} ${m[2]}`;
+  if ((m = /\bfiscal (20\d\d)\b/i.exec(ev.title))) return `FY ${m[1]}`;
+  if ((m = /\b(?:in|by|during) (20\d\d)\b/i.exec(ev.title))) return m[1];
+  if ((m = /\bbefore (20\d\d)\b/i.exec(ev.title))) return String(+m[1] - 1);
+  return periodGuess(ev.date);
 }
 
 /** The market to open when an event is chosen: the busiest one (most volume), then the first. */

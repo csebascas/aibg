@@ -1,4 +1,4 @@
-import { useEffect, useState } from "react";
+import { useEffect, useRef, useState } from "react";
 import { SOURCES } from "./data/sources";
 import { CONTRACT_TYPES } from "./data/contracts";
 import { FINDINGS } from "./data/findings";
@@ -12,6 +12,7 @@ import { TickerLookup } from "./components/TickerLookup";
 import { EventDeepDive } from "./components/EventDeepDive";
 import { ClientCorrelation } from "./components/ClientCorrelation";
 import { ContractPage } from "./components/ContractPage";
+import { EstimatesPage } from "./components/EstimatesPage";
 
 const TABS = [
   { id: "sources", label: "Data sources", count: SOURCES.length, title: "Every Polymarket + Kalshi data source", blurb: "Sort and filter on what matters for the study: price at a given time (P1) and order flow / spreads (P2). Click a row for details, tick rows to compare." },
@@ -22,6 +23,7 @@ const TABS = [
   { id: "ticker", label: "Ticker lookup", title: "One ticker, every source", blurb: "Pull Polymarket and Kalshi free, plus whichever paid vendors have a key in .env, for a single company. Run scripts/fetch_ticker.py TICKER to cache a new one." },
   { id: "event", label: "Earnings deep dive", title: "One finalized report, every source, on a graph", blurb: "Picks the most recent RESOLVED earnings report (never an open one) and charts price/order flow around it from every source. Run scripts/fetch_event.py TICKER to cache a new one." },
   { id: "correlation", label: "Client correlation", title: "Correlate your own data against the market, privately", blurb: "Upload a CSV and see how it correlates with market prices/outcomes. The file is parsed entirely in your browser -- it is never sent anywhere." },
+  { id: "estimates", label: "MScience estimates", title: "MScience estimates against the market", blurb: "Type or load MScience's KPI estimates with the time they were published, see them on the Kalshi contract timeline, and compare each one with what the market priced at that moment. Everything stays in this browser tab; nothing is uploaded." },
   { id: "findings", label: "Verified findings", count: FINDINGS.length, title: "What we checked ourselves", blurb: "Each finding links to the raw API response so anyone can confirm it." },
   { id: "planner", label: "Budget planner", title: "What would we get for the money?", blurb: "Free sources are always included. Add paid ones by the month to see what each priority gains." },
 ] as const;
@@ -66,6 +68,9 @@ function ThemeToggle() {
 export default function App() {
   const [tab, route, setTab] = useHashTab();
   const meta = TABS.find((t) => t.id === tab)!;
+  // the estimates tab holds typed-in client rows in memory only, so once opened it stays mounted (hidden) across tab switches
+  const estRoute = useRef<string | null>(null);
+  if (tab === "estimates") estRoute.current = route;
   return (
     <>
       <header className="topbar">
@@ -100,6 +105,7 @@ export default function App() {
         {tab === "ticker" && <TickerLookup />}
         {tab === "event" && <EventDeepDive />}
         {tab === "correlation" && <ClientCorrelation />}
+        {estRoute.current !== null && <div hidden={tab !== "estimates"}><EstimatesPage route={estRoute.current} /></div>}
         {tab === "findings" && <Findings />}
         {tab === "planner" && <Planner />}
       </main>

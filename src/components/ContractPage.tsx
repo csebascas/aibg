@@ -5,11 +5,11 @@ import { Pt, lastAtOrBefore, rowStats } from "../lib/rowStats";
 import { Band, ContractChart, Range, viewFor } from "./ContractChart";
 import {
   EventInfo, SeriesInfo, VENUE_NAME, contractHash, dayStartOf, defaultContract, defaultMarket, fmtDay, fmtDuration, fmtMoney, fmtNum,
-  fmtPct, fmtUtc, isHttp, marketLabel, parseRoute, seriesOfTicker, sortStrikes, tickersOf, venueColor,
+  fmtPct, fmtUtc, isHttp, marketLabel, parseRoute, periodOf, seriesOfTicker, sortStrikes, tickersOf, venueColor,
 } from "./contractNav";
 
 // ── tiny async hook: key = what is loaded; null = nothing to load yet ──
-function useAsync<T>(key: string | null, fn: () => Promise<T>) {
+export function useAsync<T>(key: string | null, fn: () => Promise<T>) {
   const [st, setSt] = useState<{ key: string | null; data?: T; error?: string }>({ key: null });
   const [tick, setTick] = useState(0);
   useEffect(() => {
@@ -27,17 +27,6 @@ function useAsync<T>(key: string | null, fn: () => Promise<T>) {
 }
 
 const go = (m: Pick<ContractSummary, "venue" | "id">) => { window.location.hash = contractHash(m).slice(1); };
-/** The period an event covers: as stated in a Kalshi KPI title ("Q3 2026", "fiscal 2026", "in 2026", "before 2027"),
- *  else guessed from the report date ("Q1 2026" for an Apr 2026 report, calendar fiscal year assumed). Kalshi's
- *  fallback date is a backstop expiry months after the report, so the title wins. */
-function periodOf(ev: EventInfo): string | null {
-  let m;
-  if ((m = /\bQ([1-4])\b.*?\b(20\d\d)\b/.exec(ev.title))) return `Q${m[1]} ${m[2]}`;
-  if ((m = /\bfiscal (20\d\d)\b/i.exec(ev.title))) return `FY ${m[1]}`;
-  if ((m = /\b(?:in|by|during) (20\d\d)\b/i.exec(ev.title))) return m[1];
-  if ((m = /\bbefore (20\d\d)\b/i.exec(ev.title))) return String(+m[1] - 1);
-  return periodGuess(ev.date);
-}
 /** Chip label; the exact date goes in the hover title. */
 const eventLabel = (ev: EventInfo) => periodOf(ev) ?? ev.title.slice(0, 24);
 /** Hover text: the report date, or a plain note when only Kalshi's backstop close date is known. */
