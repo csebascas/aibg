@@ -184,6 +184,29 @@ function Workspace({ kpi, route }: { kpi: ContractSummary[]; route: string }) {
         onPickEvent={go} onSelect={(id) => { const r = rows.find((x) => x.id === id); if (r) pick(r); }} onMove={(id, asOf) => update(id, { asOf }, false)} />
 
       <div className="es-grid">
+        <aside className="es-side">
+          <section className="card card-pad">
+            <h4 className="es-h">Market at this moment</h4>
+            {!row ? <p className="label-sm es-p">Pick an estimate to see what the market showed when it was published.</p>
+              : !reads ? <p className="label-sm es-p">{ladderQ.error ? "Prices did not load." : "Loading prices…"}</p>
+              : (
+                <p className="es-p">
+                  Published {fmtUtc(row.asOf)}. {traded} of {reads.length} strikes had a trade by then
+                  {oldest !== null && <>; the oldest last trade was <span className={oldest > 360 * 60 ? "flag-warn" : undefined}>{fmtDuration(oldest / 60)} old</span></>}.
+                </p>
+              )}
+            <p className="label-sm es-p">A strike is one &ldquo;Above X?&rdquo; Yes/No question in the ladder. A strike nobody had traded has no price yet, and an old last trade may no longer match what traders thought.</p>
+          </section>
+          <section className="card card-pad">
+            <label className="es-sigma">
+              <span className="es-h">Typical miss (%)</span>
+              <input className="num" type="number" step={0.5} min={0.1} max={100} value={sigmaText} aria-label="Typical miss in percent"
+                onChange={(e) => { setSigmaText(e.target.value); const n = Number(e.target.value); if (e.target.value !== "" && n >= 0.1 && n <= 100) setSigmaPct(n / 100); }}
+                onBlur={() => setSigmaText(String(+(sigmaPct * 100).toFixed(2)))} />
+            </label>
+            <p className="label-sm es-p">How far MScience&rsquo;s estimates usually land from the reported number. Sets how confident the estimate&rsquo;s implied prices are. Placeholder until the team picks a statistical method.</p>
+          </section>
+        </aside>
         <div className="es-main">
           {row && scale === null && (
             <div className="es-note flag-warn" role="alert">
@@ -209,29 +232,6 @@ function Workspace({ kpi, route }: { kpi: ContractSummary[]; route: string }) {
           )}
         </div>
 
-        <aside className="es-side">
-          <section className="card card-pad">
-            <h4 className="es-h">Market at this moment</h4>
-            {!row ? <p className="label-sm es-p">Pick an estimate to see what the market showed when it was published.</p>
-              : !reads ? <p className="label-sm es-p">{ladderQ.error ? "Prices did not load." : "Loading prices…"}</p>
-              : (
-                <p className="es-p">
-                  Published {fmtUtc(row.asOf)}. {traded} of {reads.length} strikes had a trade by then
-                  {oldest !== null && <>; the oldest last trade was <span className={oldest > 360 * 60 ? "flag-warn" : undefined}>{fmtDuration(oldest / 60)} old</span></>}.
-                </p>
-              )}
-            <p className="label-sm es-p">A strike is one &ldquo;Above X?&rdquo; Yes/No question in the ladder. A strike nobody had traded has no price yet, and an old last trade may no longer match what traders thought.</p>
-          </section>
-          <section className="card card-pad">
-            <label className="es-sigma">
-              <span className="es-h">Typical miss (%)</span>
-              <input className="num" type="number" step={0.5} min={0.1} max={100} value={sigmaText} aria-label="Typical miss in percent"
-                onChange={(e) => { setSigmaText(e.target.value); const n = Number(e.target.value); if (e.target.value !== "" && n >= 0.1 && n <= 100) setSigmaPct(n / 100); }}
-                onBlur={() => setSigmaText(String(+(sigmaPct * 100).toFixed(2)))} />
-            </label>
-            <p className="label-sm es-p">How far MScience&rsquo;s estimates usually land from the reported number. Sets how confident the estimate&rsquo;s implied prices are. Placeholder until the team picks a statistical method.</p>
-          </section>
-        </aside>
       </div>
 
       <section className="card es-entry">
@@ -295,8 +295,11 @@ function Workspace({ kpi, route }: { kpi: ContractSummary[]; route: string }) {
                     </td>
                     <td><input className="es-in es-w-m" type="text" aria-label={`Metric, row ${n}`} value={r.metric} onChange={(e) => update(r.id, { metric: e.target.value }, true)} /></td>
                     <td>
-                      <input className="es-in es-w-dt" type="datetime-local" aria-label={`Published (UTC), row ${n}`} title="UTC" value={fmtAsOf(r.asOf).slice(0, 16)}
-                        onChange={(e) => { const t = parseUtc(e.target.value); if (t !== null) update(r.id, { asOf: t }, true); }} />
+                      <input key={r.asOf} className="es-in es-w-dt" type="text" placeholder="YYYY-MM-DD HH:MM" aria-label={`Published (UTC), row ${n}`}
+                        title="UTC, 24-hour clock. A bare date means 00:00 UTC. Press Enter or leave the box to apply; anything unreadable is put back."
+                        defaultValue={fmtAsOf(r.asOf).slice(0, 16).replace("T", " ")}
+                        onBlur={(e) => { const t = parseUtc(e.target.value); if (t === null) e.target.value = fmtAsOf(r.asOf).slice(0, 16).replace("T", " "); else if (t !== r.asOf) update(r.id, { asOf: t }, true); }}
+                        onKeyDown={(e) => { if (e.key === "Enter") e.currentTarget.blur(); }} />
                     </td>
                     {(["estimate", "consensus", "reported"] as const).map((k) => (
                       <td key={k}>

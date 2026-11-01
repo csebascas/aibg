@@ -27,7 +27,7 @@ export const venueColor = (v: Venue) => (v === "kalshi" ? "var(--kalshi)" : "var
 
 const KIND_ORDER: Record<ContractKind, number> = { "eps-beat": 0, kpi: 1, mention: 2, other: 3 };
 
-export const marketLabel = (m: ContractSummary) => m.strikeLabel ?? m.title;
+export const marketLabel = (m: ContractSummary) => (m.strikeLabel ?? m.title).replace(/\d{5,}(\.\d+)?/g, (n) => Number(n).toLocaleString("en-US"));
 
 export const tickersOf = (index: ContractSummary[]) => [...new Set(index.map((m) => m.ticker).filter(Boolean))].sort();
 

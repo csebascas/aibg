@@ -233,12 +233,10 @@ export function dummyEstimate(lane: Lane, rungs: Rung[], now: number): Estimate 
   const last = Math.min(lane.reportDay ?? now, now);
   const asOf = Math.round(Math.max(lane.start, lane.reportDay !== null ? lane.reportDay - 7 * 86400 : (lane.start + last) / 2) / 60) * 60;
   const mid = impliedMedian(readLadder(rungs, asOf))?.value ?? rungs[Math.floor(rungs.length / 2)]?.strike ?? 0;
-  const s = settledRange(lane.event.markets);
   const round = (v: number) => +v.toPrecision(4);
   return {
     id: newId(), ticker: lane.event.markets[0]?.ticker ?? "", eventId: lane.event.id, metric: lane.label.split(" · ").pop() ?? "",
-    asOf, estimate: round(mid * 1.02), consensus: round(mid * 0.99),
-    reported: s?.lo !== null && s?.lo !== undefined && s.hi !== null ? round((s.lo + s.hi) / 2) : null,
+    asOf, estimate: round(mid * 1.02), consensus: round(mid * 0.99), reported: null, // a settled ladder shows its range in the bars instead
     unit: "", note: "DUMMY: invented to try the page, not MScience data", dummy: true,
   };
 }
