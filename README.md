@@ -24,12 +24,12 @@ python scripts/fetch_markets.py
 
 | Tab | What it's for |
 |---|---|
-| **Data sources** | All 14 sources in one table. Sort (shift-click for tie-breakers), filter by venue, price, format and must-have features, expand rows for pros/cons, compare up to 4 side by side. |
-| **History coverage** | How far back each source goes, against earnings seasons. |
+| **Settings ⚙ › Data sources** | All 14 sources in one table. Sort (shift-click for tie-breakers), filter by venue, price, format and must-have features, expand rows for pros/cons, compare up to 4 side by side. |
+| **Settings ⚙ › History coverage** | How far back each source goes, against earnings seasons. |
 | **Contracts** | Which contract types (EPS, call mentions, KPIs, M&A, launches, CPI, PCE, jobs, Fed) exist on each venue. |
 | **Earnings markets** | Every Polymarket "will X beat EPS?" market. Filter by coverage group, outcome, GAAP/non-GAAP, volume, dates. Shows the beat-rate baseline and how many markets are liquid enough to use. |
-| **Verified findings** | What we tested ourselves, each with a link to the raw API response. |
-| **Budget planner** | Pick paid sources by the month and see what each data priority gains. |
+| **Settings ⚙ › Verified findings** | What we tested ourselves, each with a link to the raw API response. |
+| **Settings ⚙ › Budget planner** | Pick paid sources by the month and see what each data priority gains. |
 
 ## Scoring
 

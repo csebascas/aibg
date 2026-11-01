@@ -103,7 +103,7 @@ src/
   lib/score.ts           P1/P2 scores, history months, earnings seasons
   lib/sort.ts            multi-column sort (shift-click adds tie-breakers)
   lib/markets.ts         EarningsMarket type + slug parser (mirror of parse_slug in fetch_markets.py)
-  components/            one file per tab + CompareView + ui.tsx (shared bits)
+  components/            one file per tab + CompareView + ui.tsx (shared bits); Settings.tsx = gear-icon page holding Data sources, History coverage, Budget planner, Verified findings, theme
 scripts/                 Python data pulls (requests + pandas + pyarrow)
 ```
 
