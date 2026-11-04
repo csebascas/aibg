@@ -4,6 +4,7 @@ Share the contract store (public/data/contracts/) through one Cloudflare R2 buck
     python scripts/sync_store.py pull     # download contracts that are new or newer in the bucket
     python scripts/sync_store.py push     # upload contracts you fetched that are new or newer than the bucket's
     python scripts/sync_store.py push --dry-run
+    python scripts/sync_store.py pull --venue kalshi --ticker COST HOOD   # filters only; same allow-list
 
 Typical loop: pull, run a fetch script, push. A file is copied only when the other side lacks it or has an
 older copy, so a push never overwrites a teammate's fresher fetch and nothing is ever deleted (turn on object
@@ -103,13 +104,28 @@ def main():
     ap = argparse.ArgumentParser(description="Push / pull the contract store to the team's R2 bucket.")
     ap.add_argument("direction", choices=["push", "pull"])
     ap.add_argument("--dry-run", action="store_true", help="list what would be copied, copy nothing")
+    ap.add_argument("--venue", choices=VENUES, help="only this venue (a filter; never widens what is allowed)")
+    ap.add_argument("--ticker", nargs="+", metavar="T", help="only these tickers (a filter; never widens what is allowed)")
     args = ap.parse_args()
+    tickers = {t.upper() for t in args.ticker} if args.ticker else None
+    if tickers and not all(TICKER.match(t) for t in tickers):
+        sys.exit("bad --ticker value")
     e = env()
     s3 = boto3.client("s3", endpoint_url=f"https://{e['R2_ACCOUNT_ID']}.r2.cloudflarestorage.com",
                       aws_access_key_id=e["R2_ACCESS_KEY_ID"], aws_secret_access_key=e["R2_SECRET_ACCESS_KEY"],
                       region_name="auto")
     bucket = e["R2_BUCKET"]
     local, remote = local_files(), remote_files(s3, bucket)
+    if args.venue:
+        want = f"{PREFIX}{args.venue}/"
+        local = {k: v for k, v in local.items() if k.startswith(want)}
+        remote = {k: v for k, v in remote.items() if k.startswith(want)}
+    if tickers:
+        def keep(k):
+            parts = k[len(PREFIX):].split("/")
+            return len(parts) > 1 and parts[1] in tickers
+        local = {k: v for k, v in local.items() if keep(k)}
+        remote = {k: v for k, v in remote.items() if keep(k)}
     n = 0
     if args.direction == "push":
         for key, p in sorted(local.items(), key=lambda kv: sync_order(kv[0])):

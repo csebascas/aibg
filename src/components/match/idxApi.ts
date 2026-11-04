@@ -1,0 +1,36 @@
+// Client for the dev-only index endpoints (vite-index-plugin.ts). They do not exist in build/preview:
+// every call here fails soft (null) so the page falls back to the CLI commands.
+// Only public things go out: tickers, Kalshi event tickers, a metric NAME, a person's name and a note. Never CSV rows or numbers.
+import type { IndexRow } from "../../lib/matchIndex";
+
+export interface IdxStatus { version: string; builtAt: string; counts: Record<"APPROVED" | "PROPOSED" | "UNLABELED" | "REJECTED", number>; crosswalkPath: string; crosswalkExists: boolean }
+export interface IdxJob { state: "running" | "done" | "error"; lines: string[]; summary?: unknown }
+
+async function json<T>(p: Promise<Response>): Promise<T | null> {
+  try {
+    const r = await p;
+    if (!r.ok) return null;
+    if (!(r.headers.get("content-type") ?? "").includes("json")) return null; // SPA fallback html in preview
+    return (await r.json()) as T;
+  } catch { return null; }
+}
+const post = (url: string, body: unknown) =>
+  fetch(url, { method: "POST", headers: { "Content-Type": "application/json" }, body: JSON.stringify(body) });
+
+export const idxStatus = () => json<IdxStatus>(fetch("/api/idx/status"));
+export const idxCandidates = (ticker: string, fy?: number, fq?: number) => {
+  const q = new URLSearchParams({ ticker });
+  if (fy) q.set("fy", String(fy));
+  if (fq) q.set("fq", String(fq));
+  return json<IndexRow[]>(fetch(`/api/idx/candidates?${q}`));
+};
+export const idxApprove = (eventTicker: string, mscienceMetric: string, by: string, note?: string) =>
+  json<{ ok: boolean; row?: IndexRow }>(post("/api/idx/approve", { eventTicker, mscienceMetric, by, ...(note ? { note } : {}) }));
+export const idxReject = (eventTicker: string, by: string, note: string) =>
+  json<{ ok: boolean }>(post("/api/idx/reject", { eventTicker, by, note }));
+export const idxRefresh = (tickers: string[]) => json<{ jobId: string }>(post("/api/idx/refresh", { tickers }));
+export const idxJob = (id: string) => json<IdxJob>(fetch(`/api/idx/job?id=${encodeURIComponent(id)}`));
+
+/** Distinct tickers of the valid rows, shape-checked (letters, digits, dot, dash). */
+export const tickersOf = (parts: { ticker: string }[]) =>
+  [...new Set(parts.map((p) => p.ticker))].filter((t) => /^[A-Z0-9][A-Z0-9.\-]*$/.test(t)).sort();
