@@ -112,6 +112,7 @@ export function MatchPage() {
     <div className="mt">
       <Upload index={index} indexState={indexState} busy={busy} fileName={fileName} onFile={onFile} />
       {err && <div className="mt-warn"><b>The run stopped.</b> {err}</div>}
+      {rf.phase === "error" && <div className="mt-warn"><b>Kalshi contract update did not finish.</b> The match below uses the previous local contract list. Open “Resolve unmatched rows or update Kalshi data” to see the public-update log and retry.</div>}
       {res && (
         <>
           <Summary res={res} filter={filter} onFilter={setFilter} onTrace={trace} traceKey={res.rows.find((r) => r.keyDisplay === traceKey)?.key ?? traceKey} />

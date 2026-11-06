@@ -62,7 +62,7 @@ ok((await post("/reject", { eventTicker: "KXCOSTREV-26NOV", by: "Ana" })).status
 ok((await post("/reject", { eventTicker: "KXCOSTREV-26NOV", by: "Ana", note: "wrong" })).status === 200, "reject");
 
 // refresh validation + single job
-for (const t of [[], ["cost"], ["A;B"], ["-x"], Array(251).fill("A"), "COST", ["A".repeat(11)]])
+for (const t of [[], ["cost"], ["A;B"], ["-x"], "COST", ["A".repeat(11)]])
   ok((await post("/refresh", { tickers: t })).status === 400, "bad tickers " + JSON.stringify(t).slice(0, 30));
 calls.length = 0;
 const refreshResponse = await post("/refresh", { tickers: [...Array(61).fill("COST"), "HOOD", "BRK.B"] });
@@ -78,6 +78,17 @@ for (let i = 0; i < 40; i++) { j = await (await fetch(base + "/job?id=" + jid)).
 ok(j.state === "done" && j.summary === "wrote x: 4 events" && j.lines.length <= 50, "job done");
 ok(calls[1][0].endsWith("discover_kalshi_contracts.py") && calls[1].slice(1).join(" ") === "--ticker COST HOOD BRK.B", "metadata discovery ran after shared-store pull");
 ok(calls[2].includes("update"), "index update ran after discovery");
+// A real MScience export can contain far more than one discovery-safe batch.
+// The endpoint must process it serially rather than refusing the whole refresh.
+calls.length = 0;
+r = await post("/refresh", { tickers: Array.from({ length: 251 }, (_, i) => `T${i}`) });
+ok(r.status === 200, "251 tickers are batched");
+const batchJob = ((await r.json()) as any).jobId;
+for (let i = 0; i < 80; i++) { j = await (await fetch(base + "/job?id=" + batchJob)).json(); if (j.state !== "running") break; await new Promise((x) => setTimeout(x, 25)); }
+ok(j.state === "done", "batched job done");
+ok(calls.filter((a) => a[0].endsWith("sync_store.py")).length === 2, "two shared-store batches");
+ok(calls.filter((a) => a[0].endsWith("discover_kalshi_contracts.py")).length === 2, "two discovery batches");
+ok(calls.filter((a) => a.includes("update")).length === 1, "one index rebuild after all batches");
 ok((await fetch(base + "/job?id=nope")).status === 404, "unknown job");
 server.close();
 

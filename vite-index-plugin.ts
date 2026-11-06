@@ -29,8 +29,11 @@ const BY_RE = /^[\p{L}\p{N} ._@\-]{1,40}$/u;
 const SERIES_RE = /^KX[A-Z0-9]{1,60}$/;
 // One upload often has far more than 60 companies; discovery remains bounded
 // and sends only their public ticker symbols.
-const MAX_TICKERS = 250;
-const MAX_BODY = 8 * 1024;
+// Discovery runs in bounded subprocess batches. A normal MScience export can
+// contain substantially more companies than one safe public-API batch.
+const DISCOVERY_BATCH_SIZE = 250;
+const MAX_TICKERS = 2_000;
+const MAX_BODY = 32 * 1024;
 
 export interface RunResult { code: number; lines: string[] }
 export type Runner = (cmd: string, args: string[], onLine?: (l: string) => void) => Promise<RunResult>;
@@ -173,10 +176,10 @@ export function createIdxHandler(o: IdxOptions) {
     if (!tickers.every((t) => TICKER_RE.test(t))) throw new HttpError(400, "bad ticker");
     const supplied = b.seriesFor === undefined ? {} : b.seriesFor;
     if (!supplied || typeof supplied !== "object" || Array.isArray(supplied)) throw new HttpError(400, "bad seriesFor");
-    const seriesFor: string[] = [];
+    const seriesFor = new Map<string, string[]>();
     for (const [ticker, values] of Object.entries(supplied as Record<string, unknown>)) {
       if (!tickers.includes(ticker) || !Array.isArray(values) || values.length > 12 || !values.every((v) => typeof v === "string" && SERIES_RE.test(v))) throw new HttpError(400, "bad seriesFor");
-      for (const series of values as string[]) seriesFor.push(`--series-for=${ticker}=${series}`);
+      seriesFor.set(ticker, (values as string[]).map((series) => `--series-for=${ticker}=${series}`));
     }
     const id = `${Date.now().toString(36)}${Math.random().toString(36).slice(2, 8)}`;
     const job: { state: "running" | "done" | "error"; lines: string[]; summary?: string } = { state: "running", lines: [] };
@@ -185,12 +188,16 @@ export function createIdxHandler(o: IdxOptions) {
     const add = (l: string) => { job.lines.push(l); if (job.lines.length > 50) job.lines.shift(); };
     (async () => {
       try {
-        add("step 1/3: checking the shared public Kalshi contract store");
-        const s = await o.run(o.python, [sync, "pull", "--venue", "kalshi", "--ticker", ...tickers], add);
-        if (s.code !== 0) add("shared-store pull failed; continuing with direct public Kalshi discovery");
-        add("step 2/3: discovering public Kalshi contract rules for these tickers");
-        const d = await o.run(o.python, [discover, "--ticker", ...tickers, ...seriesFor], add);
-        if (d.code !== 0) { job.state = "error"; job.summary = "Kalshi discovery failed"; return; }
+        const batches = Array.from({ length: Math.ceil(tickers.length / DISCOVERY_BATCH_SIZE) }, (_, i) => tickers.slice(i * DISCOVERY_BATCH_SIZE, (i + 1) * DISCOVERY_BATCH_SIZE));
+        for (const [i, batch] of batches.entries()) {
+          add(`batch ${i + 1}/${batches.length}: checking the shared public Kalshi contract store`);
+          const s = await o.run(o.python, [sync, "pull", "--venue", "kalshi", "--ticker", ...batch], add);
+          if (s.code !== 0) add("shared-store pull failed; continuing with direct public Kalshi discovery");
+          add(`batch ${i + 1}/${batches.length}: discovering public Kalshi contract rules`);
+          const batchSeries = batch.flatMap((ticker) => seriesFor.get(ticker) ?? []);
+          const d = await o.run(o.python, [discover, "--ticker", ...batch, ...batchSeries], add);
+          if (d.code !== 0) { job.state = "error"; job.summary = "Kalshi discovery failed"; return; }
+        }
         add("step 3/3: rebuilding the match index");
         const u = await o.run(o.python, [kidx, "update", `--crosswalk=${o.crosswalkPath}`], add);
         if (u.code !== 0) { job.state = "error"; job.summary = "index rebuild failed"; return; }
