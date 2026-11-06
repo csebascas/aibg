@@ -62,10 +62,12 @@ ok((await post("/reject", { eventTicker: "KXCOSTREV-26NOV", by: "Ana" })).status
 ok((await post("/reject", { eventTicker: "KXCOSTREV-26NOV", by: "Ana", note: "wrong" })).status === 200, "reject");
 
 // refresh validation + single job
-for (const t of [[], ["cost"], ["A;B"], ["-x"], Array(61).fill("A"), "COST", ["A".repeat(11)]])
+for (const t of [[], ["cost"], ["A;B"], ["-x"], Array(251).fill("A"), "COST", ["A".repeat(11)]])
   ok((await post("/refresh", { tickers: t })).status === 400, "bad tickers " + JSON.stringify(t).slice(0, 30));
 calls.length = 0;
-const jid = ((await (await post("/refresh", { tickers: ["COST", "HOOD", "BRK.B"] })).json()) as any).jobId;
+const refreshResponse = await post("/refresh", { tickers: [...Array(61).fill("COST"), "HOOD", "BRK.B"] });
+ok(refreshResponse.status === 200, "refresh accepts an upload with more than sixty ticker entries");
+const jid = ((await refreshResponse.json()) as any).jobId;
 await new Promise((x) => setTimeout(x, 50));
 ok(calls[0].slice(1).join(" ") === "pull --venue kalshi --ticker COST HOOD BRK.B", "sync args fixed");
 ok((await post("/refresh", { tickers: ["COST"] })).status === 409, "second job refused");
@@ -74,7 +76,8 @@ ok(((await (await fetch(base + "/job?id=" + jid)).json()) as any).state === "run
 gate!();
 for (let i = 0; i < 40; i++) { j = await (await fetch(base + "/job?id=" + jid)).json(); if (j.state !== "running") break; await new Promise((x) => setTimeout(x, 25)); }
 ok(j.state === "done" && j.summary === "wrote x: 4 events" && j.lines.length <= 50, "job done");
-ok(calls[1].includes("update"), "update ran second");
+ok(calls[1][0].endsWith("discover_kalshi_contracts.py") && calls[1].slice(1).join(" ") === "--ticker COST HOOD BRK.B", "metadata discovery ran after shared-store pull");
+ok(calls[2].includes("update"), "index update ran after discovery");
 ok((await fetch(base + "/job?id=nope")).status === 404, "unknown job");
 server.close();
 

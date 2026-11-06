@@ -9,8 +9,9 @@
 //
 // Privacy contract: this server never reads or returns CSV contents. The only M Science-derived string is the
 // metric name the reviewer types; it is written only to the local crosswalk file (outside the repo) and into
-// match_index.json's key. Nothing leaves the machine except what `sync_store.py pull` already does (public
-// contract files from the team's R2 bucket; R2 keys stay in .env and are never read or returned here).
+// match_index.json's key. Nothing leaves the machine except public ticker symbols: sync_store.py reads public
+// contract files from the team's R2 bucket, and discover_kalshi_contracts.py asks Kalshi for public rules/metadata.
+// R2 keys stay in .env and are never read or returned here.
 // Hardening (same as vite-pm-plugin.ts): dev server only, same-origin requests only, strict input validation,
 // fixed argument lists run WITHOUT a shell, one refresh job at a time, review writes blocked while it runs.
 
@@ -24,7 +25,9 @@ import path from "node:path";
 export const TICKER_RE = /^[A-Z][A-Z0-9.\-]{0,9}$/;
 const EVENT_RE = /^[A-Za-z0-9][A-Za-z0-9._\-]{0,63}$/;
 const BY_RE = /^[\p{L}\p{N} ._@\-]{1,40}$/u;
-const MAX_TICKERS = 60;
+// One upload often has far more than 60 companies; discovery remains bounded
+// and sends only their public ticker symbols.
+const MAX_TICKERS = 250;
 const MAX_BODY = 8 * 1024;
 
 export interface RunResult { code: number; lines: string[] }
@@ -79,6 +82,7 @@ export function createIdxHandler(o: IdxOptions) {
   const indexFile = path.join(o.root, "public", "data", "contracts", "match_index.json");
   const kidx = path.join(o.root, "scripts", "kalshi_index.py");
   const sync = path.join(o.root, "scripts", "sync_store.py");
+  const discover = path.join(o.root, "scripts", "discover_kalshi_contracts.py");
   const jobs = new Map<string, { state: "running" | "done" | "error"; lines: string[]; summary?: string }>();
   let running: string | null = null;
 
@@ -153,10 +157,13 @@ export function createIdxHandler(o: IdxOptions) {
     const add = (l: string) => { job.lines.push(l); if (job.lines.length > 50) job.lines.shift(); };
     (async () => {
       try {
-        add("step 1/2: downloading these companies' Kalshi contracts");
+        add("step 1/3: checking the shared public Kalshi contract store");
         const s = await o.run(o.python, [sync, "pull", "--venue", "kalshi", "--ticker", ...tickers], add);
-        if (s.code !== 0) { job.state = "error"; job.summary = "download failed"; return; }
-        add("step 2/2: rebuilding the index");
+        if (s.code !== 0) add("shared-store pull failed; continuing with direct public Kalshi discovery");
+        add("step 2/3: discovering public Kalshi contract rules for these tickers");
+        const d = await o.run(o.python, [discover, "--ticker", ...tickers], add);
+        if (d.code !== 0) { job.state = "error"; job.summary = "Kalshi discovery failed"; return; }
+        add("step 3/3: rebuilding the match index");
         const u = await o.run(o.python, [kidx, "update", `--crosswalk=${o.crosswalkPath}`], add);
         if (u.code !== 0) { job.state = "error"; job.summary = "index rebuild failed"; return; }
         job.state = "done";

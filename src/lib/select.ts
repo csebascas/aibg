@@ -6,7 +6,7 @@ import { type AuditLog, DEFAULT_THRESHOLDS, type Thresholds } from "./audit";
 import type { MsRow } from "./ingest";
 import { type IndexRow, type MatchIndex, groupByKey } from "./matchIndex";
 
-export interface Matched { row: MsRow; event: IndexRow; daysAfterPeriodEnd: number }
+export interface Matched { row: MsRow; event: IndexRow; /** null while an active Kalshi event has not settled. */ daysAfterPeriodEnd: number | null }
 export interface Blocked { row: MsRow; rule: string; reason: string }
 export interface ReviewCandidate { row: MsRow; events: IndexRow[] }
 export interface Selection { matched: Matched[]; noContract: MsRow[]; pendingReview: MsRow[]; reviewCandidates: ReviewCandidate[]; blocked: Blocked[] }
@@ -48,12 +48,8 @@ export function selectContracts(rows: MsRow[], index: MatchIndex, audit: AuditLo
   const accept = (row: MsRow, ev: IndexRow, rule: "exact_key" | "auto_exact_key") => {
     // Fiscal-quarter window: settlement 0..75 days after period_end_date. Catches fiscal-vs-calendar labelling mistakes.
     const [minD, maxD] = thresholds.fiscalWindowDays;
-    if (ev.settlementTs === null) {
-      block(row, "fiscal_window", "Event has no settlement date, so the fiscal window cannot be checked.", { period_end_date: row.periodEnd }, {}, ev.eventTicker);
-      return;
-    }
-    const days = (ev.settlementTs * 1000 - periodEndMs(row.periodEnd)) / dayMs;
-    if (days < minD || days > maxD) {
+    const days = ev.settlementTs === null ? null : (ev.settlementTs * 1000 - periodEndMs(row.periodEnd)) / dayMs;
+    if (days !== null && (days < minD || days > maxD)) {
       block(row, "fiscal_window", `Settlement ${Math.round(days)} days after period end (allowed ${minD} to ${maxD}); likely a calendar/fiscal mismatch.`,
         { period_end_date: row.periodEnd, settlement_ts: ev.settlementTs }, { days_after_period_end: Math.round(days), max_allowed: maxD }, ev.eventTicker);
       return;
@@ -64,9 +60,9 @@ export function selectContracts(rows: MsRow[], index: MatchIndex, audit: AuditLo
         { strike_min: ev.strikes.length ? Math.min(...ev.strikes) : null, strike_max: ev.strikes.length ? hi : null }, { m_over_strike_max: hi ? row.M / hi : null }, ev.eventTicker);
       return;
     }
-    out.matched.push({ row, event: ev, daysAfterPeriodEnd: Math.round(days) });
+    out.matched.push({ row, event: ev, daysAfterPeriodEnd: days === null ? null : Math.round(days) });
     audit.log({ stage: "select", matchKey: row.matchKey, eventTicker: ev.eventTicker, action: "ACCEPTED", rule, inputs: { period_end_date: row.periodEnd },
-      result: { days_after_period_end: Math.round(days), n_strikes: ev.strikes.length }, reason: rule === "auto_exact_key" ? "Unique exact Kalshi phrase match passed safety checks." : "Exact key match on an APPROVED event; fiscal window and unit bracket passed." });
+      result: { days_after_period_end: days === null ? null : Math.round(days), n_strikes: ev.strikes.length }, reason: days === null ? "Exact Kalshi match on an active event; settlement timing will be checked when it resolves." : rule === "auto_exact_key" ? "Unique exact Kalshi phrase match passed safety checks." : "Exact key match on an APPROVED event; fiscal window and unit bracket passed." });
   };
 
   for (const row of rows) {
@@ -87,9 +83,12 @@ export function selectContracts(rows: MsRow[], index: MatchIndex, audit: AuditLo
         // A same-ticker, same-quarter event whose public Kalshi phrase exactly
         // equals the imported metric is a review candidate, not a silent miss.
         // It remains unscored until a person verifies the settlement definition.
-        const events = index.rows.filter((e) => e.labelStatus === "UNLABELED" && e.ticker === row.parts.ticker && e.fiscalYear === row.parts.fiscalYear && e.fiscalQuarter === row.parts.fiscalQuarter && e.kalshiMetricPhrase !== null && phrase(e.kalshiMetricPhrase) === phrase(row.parts.metric));
         const tickerToken = row.parts.ticker.replace(/[^A-Z0-9]/g, "");
         const identityMatches = (e: IndexRow) => e.eventTicker.toUpperCase().replace(/[^A-Z0-9]/g, "").includes(tickerToken);
+        // Some older shared-store records have an incorrect company folder. The
+        // event ticker is Kalshi's own identity, so never let a cross-ticker
+        // record block or create a match just because its copied meta label is wrong.
+        const events = index.rows.filter((e) => e.labelStatus === "UNLABELED" && e.ticker === row.parts.ticker && e.fiscalYear === row.parts.fiscalYear && e.fiscalQuarter === row.parts.fiscalQuarter && e.kalshiMetricPhrase !== null && phrase(e.kalshiMetricPhrase) === phrase(row.parts.metric) && identityMatches(e));
         if (events.length === 1 && identityMatches(events[0]!)) {
           accept(row, events[0]!, "auto_exact_key");
           continue;
