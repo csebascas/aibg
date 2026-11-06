@@ -98,6 +98,16 @@ bad({ type: "MID_QUARTER" }, "estimate_type");
   ok(x.M === 9.5e9 && x.C === 9.4e9 && x.A === 9.7e9, "estimate consensus and reported values are mapped by metric type");
 }
 
+// Some exports format LAST_MODIFIED as a time only. Combine it with START_DATE
+// rather than rejecting a valid raw row for lacking a repeated date.
+{
+  const h = "METRIC_VALUE,START_DATE,END_DATE,LAST_MODIFIED,AF_METRIC_UNIT,AF_YEAR_NUM,AF_QUARTER_NUM,TICKER_SYMBOL,METRIC_NAME,METRIC_TYPE";
+  const raw = "9.5,8/6/25,2025-09-30,33:35.0,USD (B),2025,3,ZZZZ,Total Widgets,Estimate";
+  const { r } = run(raw, h);
+  ok(r.clean.length === 1 && r.rejected.length === 0, "time-only last modified is accepted using start date");
+  ok(r.clean[0].estimateDate === "2025-08-06" && r.clean[0].estimateTs !== null, "time-only last modified receives its source date");
+}
+
 // Missing required column.
 { const a = new AuditLog("t"); const r = ingestMScienceCsv("match_key,unit\nx,USD\n", a); ok(r.clean.length === 0 && r.rejected.some((x) => x.column === "tier"), "missing column reported"); }
 

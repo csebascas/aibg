@@ -106,10 +106,22 @@ function rawMscienceToCanonicalCsv(text: string): string | null {
   const { headers: rawHeaders, rows } = parseCsv(text);
   const headers = rawHeaders.map((h) => h.trim().toLowerCase());
   const col = (name: string) => headers.indexOf(name);
-  const required = ["metric_value", "end_date", "last_modified", "af_metric_unit", "af_year_num", "af_quarter_num", "ticker_symbol", "metric_name", "metric_type"];
+  const required = ["metric_value", "start_date", "end_date", "last_modified", "af_metric_unit", "af_year_num", "af_quarter_num", "ticker_symbol", "metric_name", "metric_type"];
   if (!required.every((name) => col(name) >= 0)) return null;
   const idx = Object.fromEntries(required.map((name) => [name, col(name)])) as Record<string, number>;
   const get = (cells: string[], name: string) => cells[idx[name]]?.trim() ?? "";
+  const timestamp = (lastModified: string, startDate: string) => {
+    if (parseEstimateTs(lastModified)) return lastModified;
+    const date = toIsoDate(startDate);
+    if (!date) return lastModified;
+    // Excel sometimes exports a time-only LAST_MODIFIED cell as mm:ss.d or
+    // hh:mm:ss.d. The row's START_DATE supplies the otherwise omitted date.
+    let m = lastModified.trim().match(/^(\d{1,2}):(\d{2})(?:\.(\d+))?$/);
+    if (m) return `${date} 00:${m[1].padStart(2, "0")}:${m[2]}`;
+    m = lastModified.trim().match(/^(\d{1,2}):(\d{2}):(\d{2})(?:\.\d+)?$/);
+    if (m) return `${date} ${m[1].padStart(2, "0")}:${m[2]}:${m[3]}`;
+    return lastModified;
+  };
   type SourceRow = { value: string; periodEnd: string; modified: string; unit: string; ticker: string; metric: string; year: string; quarter: string; kind: "estimate" | "consensus" | "reported" | "other" };
   const kindOf = (raw: string): SourceRow["kind"] => {
     const v = raw.trim().toLowerCase();
@@ -120,7 +132,7 @@ function rawMscienceToCanonicalCsv(text: string): string | null {
   const groups = new Map<string, SourceRow[]>();
   for (const cells of rows) {
     const r: SourceRow = {
-      value: get(cells, "metric_value"), periodEnd: get(cells, "end_date"), modified: get(cells, "last_modified"), unit: get(cells, "af_metric_unit"),
+      value: get(cells, "metric_value"), periodEnd: get(cells, "end_date"), modified: timestamp(get(cells, "last_modified"), get(cells, "start_date")), unit: get(cells, "af_metric_unit"),
       ticker: get(cells, "ticker_symbol"), metric: get(cells, "metric_name"), year: get(cells, "af_year_num"), quarter: get(cells, "af_quarter_num"), kind: kindOf(get(cells, "metric_type")),
     };
     const key = [r.ticker, r.metric, r.year, r.quarter].join("\u0000");
