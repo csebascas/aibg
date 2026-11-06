@@ -83,13 +83,11 @@ export function selectContracts(rows: MsRow[], index: MatchIndex, audit: AuditLo
         // A same-ticker, same-quarter event whose public Kalshi phrase exactly
         // equals the imported metric is a review candidate, not a silent miss.
         // It remains unscored until a person verifies the settlement definition.
-        const tickerToken = row.parts.ticker.replace(/[^A-Z0-9]/g, "");
-        const identityMatches = (e: IndexRow) => e.eventTicker.toUpperCase().replace(/[^A-Z0-9]/g, "").includes(tickerToken);
-        // Some older shared-store records have an incorrect company folder. The
-        // event ticker is Kalshi's own identity, so never let a cross-ticker
-        // record block or create a match just because its copied meta label is wrong.
-        const events = index.rows.filter((e) => e.labelStatus === "UNLABELED" && e.ticker === row.parts.ticker && e.fiscalYear === row.parts.fiscalYear && e.fiscalQuarter === row.parts.fiscalQuarter && e.kalshiMetricPhrase !== null && phrase(e.kalshiMetricPhrase) === phrase(row.parts.metric) && identityMatches(e));
-        if (events.length === 1 && identityMatches(events[0]!)) {
+        // Kalshi event/series codes are not a reliable company identity (a
+        // Tesla-deliveries event can carry a legacy KXAMZN code). The index's
+        // public title/rules-derived ticker is the identity used here.
+        const events = index.rows.filter((e) => e.labelStatus === "UNLABELED" && e.ticker === row.parts.ticker && e.fiscalYear === row.parts.fiscalYear && e.fiscalQuarter === row.parts.fiscalQuarter && e.kalshiMetricPhrase !== null && phrase(e.kalshiMetricPhrase) === phrase(row.parts.metric));
+        if (events.length === 1) {
           accept(row, events[0]!, "auto_exact_key");
           continue;
         }

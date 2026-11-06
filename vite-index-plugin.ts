@@ -2,6 +2,7 @@
 //
 //   GET  /api/idx/status                 -> { version, builtAt, counts, crosswalkPath, crosswalkExists }
 //   GET  /api/idx/candidates?ticker=&fy=&fq=  -> IndexRow[]   (from public/data/contracts/match_index.json)
+//   GET  /api/idx/catalog                -> public Kalshi series titles/tags only
 //   POST /api/idx/approve  { eventTicker, mscienceMetric, by, note? } -> { ok, row }
 //   POST /api/idx/reject   { eventTicker, by, note }                  -> { ok }
 //   POST /api/idx/refresh  { tickers: string[] }                      -> { jobId }
@@ -25,6 +26,7 @@ import path from "node:path";
 export const TICKER_RE = /^[A-Z][A-Z0-9.\-]{0,9}$/;
 const EVENT_RE = /^[A-Za-z0-9][A-Za-z0-9._\-]{0,63}$/;
 const BY_RE = /^[\p{L}\p{N} ._@\-]{1,40}$/u;
+const SERIES_RE = /^KX[A-Z0-9]{1,60}$/;
 // One upload often has far more than 60 companies; discovery remains bounded
 // and sends only their public ticker symbols.
 const MAX_TICKERS = 250;
@@ -85,6 +87,25 @@ export function createIdxHandler(o: IdxOptions) {
   const discover = path.join(o.root, "scripts", "discover_kalshi_contracts.py");
   const jobs = new Map<string, { state: "running" | "done" | "error"; lines: string[]; summary?: string }>();
   let running: string | null = null;
+  let catalogCache: { at: number; rows: { ticker: string; title: string; tags: string[] }[] } | null = null;
+
+  async function catalog() {
+    if (catalogCache && Date.now() - catalogCache.at < 15 * 60_000) return catalogCache.rows;
+    const rows: { ticker: string; title: string; tags: string[] }[] = [];
+    let cursor: string | null = null;
+    do {
+      const u = new URL("https://api.elections.kalshi.com/trade-api/v2/series");
+      u.searchParams.set("category", "Financials"); u.searchParams.set("limit", "200"); if (cursor) u.searchParams.set("cursor", cursor);
+      const r = await fetch(u); if (!r.ok) throw new HttpError(502, "Kalshi catalog unavailable");
+      const j = await r.json() as { series?: unknown[]; cursor?: unknown };
+      for (const x of j.series ?? []) {
+        const s = x as { ticker?: unknown; title?: unknown; tags?: unknown };
+        if (typeof s.ticker === "string" && SERIES_RE.test(s.ticker) && typeof s.title === "string" && Array.isArray(s.tags) && s.tags.every((t) => typeof t === "string")) rows.push({ ticker: s.ticker, title: s.title, tags: s.tags as string[] });
+      }
+      cursor = typeof j.cursor === "string" && j.cursor ? j.cursor : null;
+    } while (cursor);
+    catalogCache = { at: Date.now(), rows }; return rows;
+  }
 
   const readIndex = (): Index | null => {
     try { return JSON.parse(fs.readFileSync(indexFile, "utf8")) as Index; } catch { return null; }
@@ -150,6 +171,13 @@ export function createIdxHandler(o: IdxOptions) {
     if (!Array.isArray(b.tickers) || b.tickers.length === 0 || b.tickers.length > MAX_TICKERS) throw new HttpError(400, `tickers: 1 to ${MAX_TICKERS} items`);
     const tickers = [...new Set(b.tickers.map((t) => (typeof t === "string" ? t : "")))];
     if (!tickers.every((t) => TICKER_RE.test(t))) throw new HttpError(400, "bad ticker");
+    const supplied = b.seriesFor === undefined ? {} : b.seriesFor;
+    if (!supplied || typeof supplied !== "object" || Array.isArray(supplied)) throw new HttpError(400, "bad seriesFor");
+    const seriesFor: string[] = [];
+    for (const [ticker, values] of Object.entries(supplied as Record<string, unknown>)) {
+      if (!tickers.includes(ticker) || !Array.isArray(values) || values.length > 12 || !values.every((v) => typeof v === "string" && SERIES_RE.test(v))) throw new HttpError(400, "bad seriesFor");
+      for (const series of values as string[]) seriesFor.push(`--series-for=${ticker}=${series}`);
+    }
     const id = `${Date.now().toString(36)}${Math.random().toString(36).slice(2, 8)}`;
     const job: { state: "running" | "done" | "error"; lines: string[]; summary?: string } = { state: "running", lines: [] };
     jobs.set(id, job); running = id;
@@ -161,7 +189,7 @@ export function createIdxHandler(o: IdxOptions) {
         const s = await o.run(o.python, [sync, "pull", "--venue", "kalshi", "--ticker", ...tickers], add);
         if (s.code !== 0) add("shared-store pull failed; continuing with direct public Kalshi discovery");
         add("step 2/3: discovering public Kalshi contract rules for these tickers");
-        const d = await o.run(o.python, [discover, "--ticker", ...tickers], add);
+        const d = await o.run(o.python, [discover, "--ticker", ...tickers, ...seriesFor], add);
         if (d.code !== 0) { job.state = "error"; job.summary = "Kalshi discovery failed"; return; }
         add("step 3/3: rebuilding the match index");
         const u = await o.run(o.python, [kidx, "update", `--crosswalk=${o.crosswalkPath}`], add);
@@ -197,6 +225,7 @@ export function createIdxHandler(o: IdxOptions) {
         for (const r of idx?.rows ?? []) if (r.labelStatus in counts) counts[r.labelStatus as keyof typeof counts]++;
         return send(200, { version: idx?.version ?? null, builtAt: idx?.builtAt ?? null, counts, crosswalkPath: o.crosswalkPath, crosswalkExists: fs.existsSync(o.crosswalkPath) });
       }
+      if (get && route === "/catalog") return send(200, await catalog());
       if (get && route === "/candidates") {
         const ticker = (u.searchParams.get("ticker") ?? "").toUpperCase();
         if (!TICKER_RE.test(ticker)) return send(400, { error: "bad ticker" });
@@ -218,7 +247,7 @@ export function createIdxHandler(o: IdxOptions) {
         if (route === "/refresh") return send(200, refresh(b));
         return send(200, await review(route === "/approve" ? "approve" : "reject", b));
       }
-      if (["/status", "/candidates", "/job", "/approve", "/reject", "/refresh"].includes(route)) return send(405, { error: "wrong method" });
+      if (["/status", "/catalog", "/candidates", "/job", "/approve", "/reject", "/refresh"].includes(route)) return send(405, { error: "wrong method" });
       return send(404, { error: "not found" });
     } catch (e) {
       if (e instanceof HttpError) return send(e.code, { error: e.message });

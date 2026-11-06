@@ -85,16 +85,17 @@ bad({ type: "MID_QUARTER" }, "estimate_type");
 // Reported value. It is pivoted locally into the analysis row; no match_key
 // column belongs in the source spreadsheet.
 {
-  const h = "METRIC_VALUE,START_DATE,END_DATE,LAST_MODIFIED,AF_METRIC_UNIT,AF_YEAR_NUM,AF_QUARTER_NUM,TICKER_SYMBOL,METRIC_NAME,METRIC_TYPE,PERIOD,COUNTRY";
+  const h = "METRIC_VALUE,START_DATE,END_DATE,LAST_MODIFIED,AF_METRIC_UNIT,AF_YEAR_NUM,AF_QUARTER_NUM,TICKER_SYMBOL,METRIC_NAME,METRIC_TYPE,PERIOD,COUNTRY,ENTITY_NAME";
   const raw = [
-    "9.5,2026-01-01,2026-09-30,2026-08-15 10:00,USD (B),2026,3,ZZZZ,Total Widgets,Estimate,fiscal_quarter,US",
-    "9.4,2026-01-01,2026-09-30,2026-08-14 10:00,USD (B),2026,3,ZZZZ,Total Widgets,Consensus,fiscal_quarter,US",
-    "9.7,2026-01-01,2026-09-30,2026-10-20 10:00,USD (B),2026,3,ZZZZ,Total Widgets,Reported,fiscal_quarter,US",
+    "9.5,2026-01-01,2026-09-30,2026-08-15 10:00,USD (B),2026,3,ZZZZ,Total Widgets,Estimate,fiscal_quarter,US,Example Widgets Inc",
+    "9.4,2026-01-01,2026-09-30,2026-08-14 10:00,USD (B),2026,3,ZZZZ,Total Widgets,Consensus,fiscal_quarter,US,Example Widgets Inc",
+    "9.7,2026-01-01,2026-09-30,2026-10-20 10:00,USD (B),2026,3,ZZZZ,Total Widgets,Reported,fiscal_quarter,US,Example Widgets Inc",
   ].join("\n");
   const { r } = run(raw, h);
   ok(r.clean.length === 1 && r.rejected.length === 0, "raw MScience rows are pivoted into one analysis row");
   const x = r.clean[0];
   ok(x.keyDisplay === KEY && x.periodEnd === "2026-09-30", "raw fields build the expected key and period end");
+  ok(x.companyName === "Example Widgets Inc", "company name remains browser-local for public-series discovery");
   ok(x.M === 9.5e9 && x.C === 9.4e9 && x.A === 9.7e9, "estimate consensus and reported values are mapped by metric type");
 }
 

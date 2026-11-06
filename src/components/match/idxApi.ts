@@ -2,6 +2,7 @@
 // every call here fails soft (null) so the page falls back to the CLI commands.
 // Only public things go out: tickers, Kalshi event tickers, a metric NAME, a person's name and a note. Never CSV rows or numbers.
 import type { IndexRow } from "../../lib/matchIndex";
+import type { PublicKalshiSeries } from "../../lib/kalshiSeries";
 
 export interface IdxStatus { version: string; builtAt: string; counts: Record<"APPROVED" | "PROPOSED" | "UNLABELED" | "REJECTED", number>; crosswalkPath: string; crosswalkExists: boolean }
 export interface IdxJob { state: "running" | "done" | "error"; lines: string[]; summary?: unknown }
@@ -28,8 +29,9 @@ export const idxApprove = (eventTicker: string, mscienceMetric: string, by: stri
   json<{ ok: boolean; row?: IndexRow }>(post("/api/idx/approve", { eventTicker, mscienceMetric, by, ...(note ? { note } : {}) }));
 export const idxReject = (eventTicker: string, by: string, note: string) =>
   json<{ ok: boolean }>(post("/api/idx/reject", { eventTicker, by, note }));
-export const idxRefresh = (tickers: string[]) => json<{ jobId: string }>(post("/api/idx/refresh", { tickers }));
+export const idxRefresh = (tickers: string[], seriesFor: Record<string, string[]> = {}) => json<{ jobId: string }>(post("/api/idx/refresh", { tickers, seriesFor }));
 export const idxJob = (id: string) => json<IdxJob>(fetch(`/api/idx/job?id=${encodeURIComponent(id)}`));
+export const idxCatalog = () => json<PublicKalshiSeries[]>(fetch("/api/idx/catalog"));
 
 /** Distinct tickers of the valid rows, shape-checked (letters, digits, dot, dash). */
 export const tickersOf = (parts: { ticker: string }[]) =>

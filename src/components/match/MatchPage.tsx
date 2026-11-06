@@ -1,9 +1,10 @@
 import { useCallback, useEffect, useMemo, useRef, useState } from "react";
 import { type MatchIndex, loadMatchIndex } from "../../lib/matchIndex";
+import { publicSeriesFor } from "../../lib/kalshiSeries";
 import { type PipelineResult, runPipeline } from "../../lib/pipeline";
 import { Decisions } from "./Decisions";
 import { Refresh, type RefreshState } from "./Refresh";
-import { idxJob, idxRefresh, idxStatus, tickersOf } from "./idxApi";
+import { idxCatalog, idxJob, idxRefresh, idxStatus, tickersOf } from "./idxApi";
 import { LadderDrill } from "./LadderDrill";
 import { ReviewQueue } from "./ReviewQueue";
 import { type KMethod, type Split, Results } from "./Results";
@@ -61,9 +62,9 @@ export function MatchPage() {
     } catch (e) { setErr(e instanceof Error ? e.message : "The run failed."); }
   }, [index]);
 
-  const runRefresh = useCallback(async (tickers: string[]) => {
+  const runRefresh = useCallback(async (tickers: string[], seriesFor: Record<string, string[]> = {}) => {
     setRf({ phase: "running", lines: [], tickers });
-    const job = await idxRefresh(tickers);
+    const job = await idxRefresh(tickers, seriesFor);
     if (!job) { setRf({ phase: "error", lines: ["Could not start the update."], tickers }); return; }
     for (;;) {
       await new Promise((ok) => setTimeout(ok, 800));
@@ -87,7 +88,12 @@ export function MatchPage() {
       setRes(r); setFileName(fname); setFilter("all"); setTraceKey(""); setDrillKey(null);
       const tickers = tickersOf(r.ingest.clean.map((c) => c.parts)); // tickers only
       setRf({ phase: "idle", lines: [], tickers });
-      if (tickers.length && (await apiP.current)) void runRefresh(tickers);
+      if (tickers.length && (await apiP.current)) {
+        const catalog = await idxCatalog();
+        // Company names are used only here in browser memory. The refresh receives
+        // public ticker + public Kalshi series IDs, never the company names.
+        void runRefresh(tickers, catalog ? publicSeriesFor(r.ingest.clean, catalog) : {});
+      }
     } catch (e) {
       // our own messages only; they never include cell text
       setErr(e instanceof Error ? e.message : "The run failed.");

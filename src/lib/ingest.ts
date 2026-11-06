@@ -13,6 +13,8 @@ export interface MsRow {
   estimateTs: number | null /*unix s UTC; null when date-only*/; estimateDate: string /*YYYY-MM-DD, ET calendar date*/; dateOnly: boolean;
   M: number; C: number | null; A: number | null; // BASE units (parseUnit scale applied)
   unit: string; unitKind: "currency" | "count" | "percent" | "unknown"; tier: Tier;
+  /** Raw MScience ENTITY_NAME, kept only in browser memory for public Kalshi-series discovery. */
+  companyName?: string;
 }
 export interface IngestResult {
   clean: MsRow[];
@@ -90,7 +92,7 @@ function parseNum(raw: string): number | null | undefined {
   return Number.isFinite(v) ? v : undefined;
 }
 
-const CANONICAL_HEADER = ["match_key", "period_end_date", "estimate_type", "estimate_ts", "mscience_estimate", "consensus", "reported", "unit", "tier"];
+const CANONICAL_HEADER = ["match_key", "period_end_date", "estimate_type", "estimate_ts", "mscience_estimate", "consensus", "reported", "unit", "tier", "entity_name"];
 const csvCell = (value: string) => /[",\n\r]/.test(value) ? `"${value.replace(/"/g, '""')}"` : value;
 
 /**
@@ -109,6 +111,7 @@ function rawMscienceToCanonicalCsv(text: string): string | null {
   const required = ["metric_value", "start_date", "end_date", "last_modified", "af_metric_unit", "af_year_num", "af_quarter_num", "ticker_symbol", "metric_name", "metric_type"];
   if (!required.every((name) => col(name) >= 0)) return null;
   const idx = Object.fromEntries(required.map((name) => [name, col(name)])) as Record<string, number>;
+  const entityNameCol = col("entity_name");
   const get = (cells: string[], name: string) => cells[idx[name]]?.trim() ?? "";
   const timestamp = (lastModified: string, startDate: string) => {
     if (parseEstimateTs(lastModified)) return lastModified;
@@ -122,7 +125,7 @@ function rawMscienceToCanonicalCsv(text: string): string | null {
     if (m) return `${date} ${m[1].padStart(2, "0")}:${m[2]}:${m[3]}`;
     return lastModified;
   };
-  type SourceRow = { value: string; periodEnd: string; modified: string; unit: string; ticker: string; metric: string; year: string; quarter: string; kind: "estimate" | "consensus" | "reported" | "other" };
+  type SourceRow = { value: string; periodEnd: string; modified: string; unit: string; ticker: string; metric: string; year: string; quarter: string; entityName: string; kind: "estimate" | "consensus" | "reported" | "other" };
   const kindOf = (raw: string): SourceRow["kind"] => {
     const v = raw.trim().toLowerCase();
     if (v === "consensus") return "consensus";
@@ -133,7 +136,7 @@ function rawMscienceToCanonicalCsv(text: string): string | null {
   for (const cells of rows) {
     const r: SourceRow = {
       value: get(cells, "metric_value"), periodEnd: get(cells, "end_date"), modified: timestamp(get(cells, "last_modified"), get(cells, "start_date")), unit: get(cells, "af_metric_unit"),
-      ticker: get(cells, "ticker_symbol"), metric: get(cells, "metric_name"), year: get(cells, "af_year_num"), quarter: get(cells, "af_quarter_num"), kind: kindOf(get(cells, "metric_type")),
+      ticker: get(cells, "ticker_symbol"), metric: get(cells, "metric_name"), year: get(cells, "af_year_num"), quarter: get(cells, "af_quarter_num"), entityName: entityNameCol >= 0 ? (cells[entityNameCol]?.trim() ?? "") : "", kind: kindOf(get(cells, "metric_type")),
     };
     const key = [r.ticker, r.metric, r.year, r.quarter].join("\u0000");
     const group = groups.get(key); if (group) group.push(r); else groups.set(key, [r]);
@@ -152,7 +155,7 @@ function rawMscienceToCanonicalCsv(text: string): string | null {
       const consensus = [...eligibleConsensus].sort((a, b) => timeOf(b) - timeOf(a))[0];
       const reported = [...reporteds].sort((a, b) => timeOf(b) - timeOf(a))[0];
       const key = `${estimate.ticker}|${estimate.metric}|${estimate.year}|Q${estimate.quarter.replace(/^Q/i, "")}`;
-      out.push([key, estimate.periodEnd, "END_OF_QUARTER", estimate.modified, estimate.value, consensus?.value ?? "", reported?.value ?? "", estimate.unit, "T1"]);
+      out.push([key, estimate.periodEnd, "END_OF_QUARTER", estimate.modified, estimate.value, consensus?.value ?? "", reported?.value ?? "", estimate.unit, "T1", estimate.entityName]);
     }
   }
   return [CANONICAL_HEADER.join(","), ...out.map((r) => r.map(csvCell).join(","))].join("\n");
@@ -182,6 +185,7 @@ export function ingestMScienceCsv(text: string, audit: AuditLog): IngestResult {
     key: col("match_key"), pe: col("period_end_date"), type: col("estimate_type"), ts: col("estimate_ts"),
     m: col("mscience_estimate"), c: col("consensus"), a: col("reported"), unit: col("unit"), tier: col("tier"),
     tk: col("ticker", "ticker_symbol"), metric: col("metric_name", "metric name", "metricname", "metric"),
+    company: col("entity_name", "entity name"),
     fy: col("fiscal_year", "fiscal year", "fiscalyear", "year"), fq: col("fiscal_quarter", "fiscal quarter", "fiscalquarter", "quarter"),
     ed: Math.max(col("earnings_date"), col("report_date")),
   };
@@ -272,7 +276,7 @@ export function ingestMScienceCsv(text: string, audit: AuditLog): IngestResult {
       line, matchKey, keyDisplay: rawKey.trim(), parts, periodEnd, estimateType: "END_OF_QUARTER",
       estimateTs: when.ts, estimateDate: when.date, dateOnly: when.dateOnly,
       M: mRaw * scale, C: cRaw === null ? null : cRaw * scale, A: aRaw === null ? null : aRaw * scale,
-      unit: unit.label, unitKind: kind, tier: tierRaw,
+      unit: unit.label, unitKind: kind, tier: tierRaw, companyName: get(idx.company).trim() || undefined,
     });
   });
 

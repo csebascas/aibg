@@ -27,8 +27,8 @@ const index = parseMatchIndex({ version: "v1", builtAt: "x", rows: [
   ev("E-HOOD", "HOOD", "Gold Subscribers", "2026-10-30", [3, 4], "PROPOSED"),             // not reviewed
   ev("E-GMS", "COST", "Card Members", "2026-10-20", [8_000_000_000, 11_000_000_000]),     // unit bug target
   { ...ev("E-AUTO", "AUTO", "placeholder", "2026-10-20", [80, 90], "UNLABELED"), matchKey: null, metric: null, kalshiMetricPhrase: "Total Deliveries" },
-  // A corrupt store label must not let a different event block AUTO's real candidate.
-  { ...ev("KXOTHER-26OCTDELIV", "AUTO", "placeholder", "2026-10-20", [80, 90], "UNLABELED"), matchKey: null, metric: null, kalshiMetricPhrase: "Total Deliveries" },
+  // Kalshi's public event code can name a legacy/category series rather than the company.
+  { ...ev("KXAMZN-26OCTDELIV", "LEGIT", "placeholder", "2026-10-20", [80, 90], "UNLABELED"), matchKey: null, metric: null, kalshiMetricPhrase: "Total Deliveries" },
   { ...ev("KXOPEN-26OCTDELIV", "OPEN", "placeholder", null, [80, 90], "UNLABELED"), matchKey: null, metric: null, kalshiMetricPhrase: "Total Deliveries" },
 ] });
 ok(groupByKey(index).size === 5, "grouped by normalized key");
@@ -42,11 +42,12 @@ const rows = [
   row("COST", "Card Members", "2026-09-30", 9_500, 9_400),                  // M in millions, strikes in people
   row("MSFT", "Cloud", "2026-09-30", 1),                                    // no contract
   row("AUTO", "Total Deliveries", "2026-09-30", 85),                         // exact public phrase, not yet approved
+  row("LEGIT", "Total Deliveries", "2026-09-30", 85),                        // valid event code does not contain company ticker
   row("OPEN", "Total Deliveries", "2026-09-30", 85),                         // exact active contract, not yet settled
 ];
 const a = new AuditLog("t");
 const r = selectContracts(rows, index, a);
-ok(r.matched.length === 3 && r.matched.some((x) => x.event.eventTicker === "E-AAL" && x.daysAfterPeriodEnd === 20), "approved and unique exact auto matches get through");
+ok(r.matched.length === 4 && r.matched.some((x) => x.event.eventTicker === "E-AAL" && x.daysAfterPeriodEnd === 20), "approved and unique exact auto matches get through");
 const rule = (k: string) => a.forKey(k).map((x) => `${x.action}:${x.rule}`);
 ok(rule("AAL|Passenger Load Factor Total|2026|Q3")[0] === "REJECTED:no_contract", "near-miss = no contract (no fuzzy match)");
 ok(r.noContract.length === 2, "near-miss and unknown ticker are noContract");
@@ -55,6 +56,7 @@ ok(rule("TSLA|Deliveries|2026|Q3")[0] === "BLOCKED:one_to_one", "duplicate appro
 ok(rule("HOOD|Gold Subscribers|2026|Q3")[0] === "FLAGGED:pending_review" && r.pendingReview.some((x) => x.parts.ticker === "HOOD"), "PROPOSED never joins");
 ok(rule("AUTO|Total Deliveries|2026|Q3")[0] === "ACCEPTED:auto_exact_key" && r.matched.some((x) => x.event.eventTicker === "E-AUTO"), "unique exact unlabelled Kalshi phrase auto-matches");
 ok(!r.reviewCandidates.some((x) => x.row.parts.ticker === "AUTO"), "unique exact candidate skips the review queue");
+ok(r.matched.some((x) => x.event.eventTicker === "KXAMZN-26OCTDELIV"), "a legitimate Kalshi event is not rejected because its code names another series");
 ok(rule("OPEN|Total Deliveries|2026|Q3")[0] === "ACCEPTED:auto_exact_key" && r.matched.some((x) => x.event.eventTicker === "KXOPEN-26OCTDELIV" && x.daysAfterPeriodEnd === null), "unique active contract matches before settlement");
 ok(rule("COST|Card Members|2026|Q3")[0] === "BLOCKED:unit_bracket", "units bug blocked");
 ok(r.blocked.map((b) => b.rule).sort().join() === "fiscal_window,one_to_one,unit_bracket", "blocked list carries the rules");
