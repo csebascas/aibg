@@ -3,7 +3,7 @@
 // value; the audit log gets the match key and rule names only (CLAUDE.md rule 4).
 import { parseCsv } from "./csv";
 import { parseUnit, toIsoDate } from "./clientSchema";
-import { TICKER_ALIASES, normalizeKey, validateKey, type KeyParts } from "./keys";
+import { TICKER_ALIASES, buildKey, normalizeKey, validateKey, type KeyParts } from "./keys";
 import type { AuditLog } from "./audit";
 
 export type Tier = "T1" | "T2";
@@ -21,7 +21,10 @@ export interface IngestResult {
   summary: { rowsIn: number; clean: number; rejected: number; droppedDuplicates: number };
 }
 
-const REQUIRED = ["match_key", "period_end_date", "estimate_ts", "mscience_estimate", "unit", "tier"];
+// A match key is accepted when present, but it is no longer a required hand-made
+// spreadsheet column: native MScience ticker / metric / fiscal-period columns can
+// generate it locally during import.
+const REQUIRED = ["period_end_date", "estimate_ts", "mscience_estimate", "unit", "tier"];
 
 // ── America/New_York <-> unix, via Intl (no tz library) ──
 const ET_FMT = new Intl.DateTimeFormat("en-US", { timeZone: "America/New_York", hourCycle: "h23", year: "numeric", month: "2-digit", day: "2-digit", hour: "2-digit", minute: "2-digit", second: "2-digit" });
@@ -87,14 +90,72 @@ function parseNum(raw: string): number | null | undefined {
   return Number.isFinite(v) ? v : undefined;
 }
 
+const CANONICAL_HEADER = ["match_key", "period_end_date", "estimate_type", "estimate_ts", "mscience_estimate", "consensus", "reported", "unit", "tier"];
+const csvCell = (value: string) => /[",\n\r]/.test(value) ? `"${value.replace(/"/g, '""')}"` : value;
+
+/**
+ * MScience exports are long-form: one source row for each Estimate, Consensus,
+ * or Reported value. Pivot them in memory into the analysis format. Geographic
+ * columns and other export metadata deliberately stay ignored.
+ *
+ * END_DATE is the period end supplied by this export. The source must contain
+ * an Estimate row; Consensus-only and Reported-only groups are supporting data,
+ * not estimate updates to compare with Kalshi.
+ */
+function rawMscienceToCanonicalCsv(text: string): string | null {
+  const { headers: rawHeaders, rows } = parseCsv(text);
+  const headers = rawHeaders.map((h) => h.trim().toLowerCase());
+  const col = (name: string) => headers.indexOf(name);
+  const required = ["metric_value", "end_date", "last_modified", "af_metric_unit", "af_year_num", "af_quarter_num", "ticker_symbol", "metric_name", "metric_type"];
+  if (!required.every((name) => col(name) >= 0)) return null;
+  const idx = Object.fromEntries(required.map((name) => [name, col(name)])) as Record<string, number>;
+  const get = (cells: string[], name: string) => cells[idx[name]]?.trim() ?? "";
+  type SourceRow = { value: string; periodEnd: string; modified: string; unit: string; ticker: string; metric: string; year: string; quarter: string; kind: "estimate" | "consensus" | "reported" | "other" };
+  const kindOf = (raw: string): SourceRow["kind"] => {
+    const v = raw.trim().toLowerCase();
+    if (v === "consensus") return "consensus";
+    if (v === "reported" || v === "actual") return "reported";
+    return v.includes("estimate") ? "estimate" : "other";
+  };
+  const groups = new Map<string, SourceRow[]>();
+  for (const cells of rows) {
+    const r: SourceRow = {
+      value: get(cells, "metric_value"), periodEnd: get(cells, "end_date"), modified: get(cells, "last_modified"), unit: get(cells, "af_metric_unit"),
+      ticker: get(cells, "ticker_symbol"), metric: get(cells, "metric_name"), year: get(cells, "af_year_num"), quarter: get(cells, "af_quarter_num"), kind: kindOf(get(cells, "metric_type")),
+    };
+    const key = [r.ticker, r.metric, r.year, r.quarter].join("\u0000");
+    const group = groups.get(key); if (group) group.push(r); else groups.set(key, [r]);
+  }
+  const timeOf = (r: SourceRow) => parseEstimateTs(r.modified)?.ts ?? Date.parse(r.modified) / 1000;
+  const out: string[][] = [];
+  for (const rowsForKey of groups.values()) {
+    const estimates = rowsForKey.filter((r) => r.kind === "estimate");
+    const consensuses = rowsForKey.filter((r) => r.kind === "consensus");
+    const reporteds = rowsForKey.filter((r) => r.kind === "reported");
+    for (const estimate of estimates) {
+      const estimateTime = timeOf(estimate);
+      // Do not attach a consensus published after this estimate; that would
+      // accidentally use information unavailable at the comparison moment.
+      const eligibleConsensus = consensuses.filter((r) => Number.isFinite(estimateTime) ? timeOf(r) <= estimateTime : true);
+      const consensus = [...eligibleConsensus].sort((a, b) => timeOf(b) - timeOf(a))[0];
+      const reported = [...reporteds].sort((a, b) => timeOf(b) - timeOf(a))[0];
+      const key = `${estimate.ticker}|${estimate.metric}|${estimate.year}|Q${estimate.quarter.replace(/^Q/i, "")}`;
+      out.push([key, estimate.periodEnd, "END_OF_QUARTER", estimate.modified, estimate.value, consensus?.value ?? "", reported?.value ?? "", estimate.unit, "T1"]);
+    }
+  }
+  return [CANONICAL_HEADER.join(","), ...out.map((r) => r.map(csvCell).join(","))].join("\n");
+}
+
 const canonTicker = (t: string) => { const u = t.trim().toUpperCase(); return TICKER_ALIASES[u] ?? u; };
 
 export function ingestMScienceCsv(text: string, audit: AuditLog): IngestResult {
+  const canonical = rawMscienceToCanonicalCsv(text);
+  if (canonical !== null) return ingestMScienceCsv(canonical, audit);
   const rejected: IngestResult["rejected"] = [];
   const dropped: IngestResult["dropped"] = [];
   const { headers: rawHeaders, rows } = parseCsv(text);
   const headers = rawHeaders.map((h) => h.trim().toLowerCase());
-  const col = (name: string) => headers.indexOf(name);
+  const col = (...names: string[]) => headers.findIndex((h) => names.includes(h));
   const result = (clean: MsRow[]): IngestResult => ({ clean, rejected, dropped, summary: { rowsIn: rows.length, clean: clean.length, rejected: rejected.length, droppedDuplicates: dropped.length } });
 
   const missing = REQUIRED.filter((c) => col(c) < 0);
@@ -105,7 +166,22 @@ export function ingestMScienceCsv(text: string, audit: AuditLog): IngestResult {
     }
     return result([]);
   }
-  const idx = { key: col("match_key"), pe: col("period_end_date"), type: col("estimate_type"), ts: col("estimate_ts"), m: col("mscience_estimate"), c: col("consensus"), a: col("reported"), unit: col("unit"), tier: col("tier"), tk: col("ticker"), fy: col("fiscal_year"), fq: col("fiscal_quarter"), ed: Math.max(col("earnings_date"), col("report_date")) };
+  const idx = {
+    key: col("match_key"), pe: col("period_end_date"), type: col("estimate_type"), ts: col("estimate_ts"),
+    m: col("mscience_estimate"), c: col("consensus"), a: col("reported"), unit: col("unit"), tier: col("tier"),
+    tk: col("ticker", "ticker_symbol"), metric: col("metric_name", "metric name", "metricname", "metric"),
+    fy: col("fiscal_year", "fiscal year", "fiscalyear", "year"), fq: col("fiscal_quarter", "fiscal quarter", "fiscalquarter", "quarter"),
+    ed: Math.max(col("earnings_date"), col("report_date")),
+  };
+  if (idx.key < 0) {
+    const keyParts = [[idx.tk, "ticker"], [idx.metric, "metric_name"], [idx.fy, "fiscal_year"], [idx.fq, "fiscal_quarter"]] as const;
+    for (const [i, name] of keyParts) {
+      if (i >= 0) continue;
+      rejected.push({ line: 1, column: name, reason: "Required when match_key is not supplied, so the app can build it." });
+      audit.log({ stage: "ingest", action: "REJECTED", rule: "missing_key_part_column", inputs: { line: 1, column: name }, result: {}, reason: `Required key part column ${name} is missing.` });
+    }
+    if (rejected.length) return result([]);
+  }
 
   const parsed: MsRow[] = [];
   const earningsDate = new Map<number, string>(); // line -> optional earnings date from the CSV
@@ -119,7 +195,16 @@ export function ingestMScienceCsv(text: string, audit: AuditLog): IngestResult {
       audit.log({ stage: "ingest", action: "REJECTED", rule, matchKey: keyForLog, inputs: { line, column }, result: {}, reason });
     };
 
-    const rawKey = get(idx.key);
+    let rawKey = get(idx.key);
+    if (idx.key < 0) {
+      const fiscalYear = Number(get(idx.fy));
+      const fiscalQuarter = Number(get(idx.fq).trim().replace(/^Q/i, ""));
+      try {
+        rawKey = buildKey({ ticker: get(idx.tk), metric: get(idx.metric), fiscalYear, fiscalQuarter: fiscalQuarter as 1 | 2 | 3 | 4 });
+      } catch {
+        return reject("match_key", "key_build_failed", "ticker, metric_name, fiscal_year and fiscal_quarter cannot be combined into a valid match_key.");
+      }
+    }
     if (!rawKey.trim()) return reject("match_key", "key_required", "match_key is required.");
     const v = validateKey(rawKey);
     if (!v.ok) return reject("match_key", "key_invalid", `match_key is not a valid key (${v.reason}).`);

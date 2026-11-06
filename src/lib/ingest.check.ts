@@ -70,6 +70,34 @@ bad({ type: "MID_QUARTER" }, "estimate_type");
   const q = run(row() + ",ZZZZ,2026,4", h).r; ok(q.rejected[0]?.column === "fiscal_quarter", "fiscal_quarter disagreement rejected");
 }
 
+// Native MScience-style columns can supply the four match-key pieces directly;
+// the import must build the app's internal key rather than requiring a hand-made
+// TICKER|Metric|Year|Quarter column in the spreadsheet.
+{
+  const h = "ticker,metric_name,fiscal_year,fiscal_quarter,period_end_date,estimate_ts,mscience_estimate,consensus,reported,unit,tier";
+  const native = "ZZZZ,Total Widgets,2026,Q3,2026-09-30,2026-10-15 14:30,9.5,9.4,,USD (B),T1";
+  const { r } = run(native, h);
+  ok(r.clean.length === 1, "native columns accepted without match_key");
+  ok(r.clean[0].keyDisplay === KEY && r.clean[0].matchKey === "ZZZZ|total widgets|2026|Q3", "match_key built from native columns");
+}
+
+// A raw long-form MScience export has one row per Estimate / Consensus /
+// Reported value. It is pivoted locally into the analysis row; no match_key
+// column belongs in the source spreadsheet.
+{
+  const h = "METRIC_VALUE,START_DATE,END_DATE,LAST_MODIFIED,AF_METRIC_UNIT,AF_YEAR_NUM,AF_QUARTER_NUM,TICKER_SYMBOL,METRIC_NAME,METRIC_TYPE,PERIOD,COUNTRY";
+  const raw = [
+    "9.5,2026-01-01,2026-09-30,2026-08-15 10:00,USD (B),2026,3,ZZZZ,Total Widgets,Estimate,fiscal_quarter,US",
+    "9.4,2026-01-01,2026-09-30,2026-08-14 10:00,USD (B),2026,3,ZZZZ,Total Widgets,Consensus,fiscal_quarter,US",
+    "9.7,2026-01-01,2026-09-30,2026-10-20 10:00,USD (B),2026,3,ZZZZ,Total Widgets,Reported,fiscal_quarter,US",
+  ].join("\n");
+  const { r } = run(raw, h);
+  ok(r.clean.length === 1 && r.rejected.length === 0, "raw MScience rows are pivoted into one analysis row");
+  const x = r.clean[0];
+  ok(x.keyDisplay === KEY && x.periodEnd === "2026-09-30", "raw fields build the expected key and period end");
+  ok(x.M === 9.5e9 && x.C === 9.4e9 && x.A === 9.7e9, "estimate consensus and reported values are mapped by metric type");
+}
+
 // Missing required column.
 { const a = new AuditLog("t"); const r = ingestMScienceCsv("match_key,unit\nx,USD\n", a); ok(r.clean.length === 0 && r.rejected.some((x) => x.column === "tier"), "missing column reported"); }
 

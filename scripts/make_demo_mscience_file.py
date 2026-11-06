@@ -8,15 +8,15 @@ PUBLIC local contract store (public/data/contracts/index.json).
     python scripts/make_demo_mscience_file.py --out-dir ~/client-data
 
 Writes OUTSIDE the repo (default ~/client-data), nothing is read from there:
-  demo_mscience.csv           the FAKE estimates (comma separated)
+  demo_mscience.csv           a FAKE raw MScience-style export (comma separated)
   demo_mscience.tsv           the same rows, tab separated
   demo_metric_crosswalk.csv   ticker,kalshi_metric_phrase,mscience_metric
   demo_mscience_expected.csv  match_key,expected_outcome,expected_rule  (answer key for tests)
 
 Fixed seed: re-running gives byte-identical files. Run from the repo root.
 
-Expected-file promises (one line per CSV row, same order; a key that appears
-twice gets two lines):
+Expected-file promises describe the internal synthetic records before they are
+expanded into raw Estimate / Consensus / Reported export rows:
   expected_outcome is one of
     matched        clean row that should join an APPROVED Kalshi event (the
                    crosswalk is the label: approve the events first)
@@ -48,6 +48,16 @@ TODAY = datetime(2026, 11, 3, tzinfo=timezone.utc)
 HEADER = ["match_key", "ticker", "period_end_date", "estimate_type", "estimate_ts",
           "mscience_estimate", "consensus", "reported", "unit", "tier"]
 
+# Shape of the source file users actually receive. The app should derive its
+# internal key from these columns; the synthetic export intentionally has no
+# match_key column.
+RAW_HEADER = [
+    "METRIC_VALUE", "START_DATE", "END_DATE", "LAST_MODIFIED", "AF_METRIC_UNIT",
+    "AF_YEAR_NUM", "AF_QUARTER_NUM", "DATA_FEED_NAME", "ENTITY_NAME", "ENTITY_TYPE",
+    "TICKER_SYMBOL", "BLOOMBERG_CODE", "IDENTIFIERS", "METRIC_NAME", "METRIC_TYPE",
+    "PERIOD", "PRODUCT_NAME",
+]
+
 # fake M Science metric name per ticker (each ticker has one KPI family in the store)
 METRIC = {
     "COST": "DEMO Cardholders", "DUOL": "DEMO Paid Subs", "ETSY": "DEMO Marketplace GMS",
@@ -64,6 +74,27 @@ def iso(dt):
 
 def parse_time(s):
     return datetime.strptime(s[:19], "%Y-%m-%dT%H:%M:%S").replace(tzinfo=timezone.utc)
+
+
+def raw_rows(record):
+    """Expand one synthetic analysis record into raw long-form export rows."""
+    bits = record["match_key"].split("|")
+    ticker = record["ticker"]
+    metric, fy, fq = "DEMO Unknown Metric", "2026", "3"
+    if len(bits) == 4:
+        ticker, metric, fy, quarter = bits
+        fq = quarter.removeprefix("Q")
+    base = {
+        "START_DATE": record["period_end_date"], "END_DATE": record["period_end_date"],
+        "LAST_MODIFIED": record["estimate_ts"], "AF_METRIC_UNIT": record["unit"],
+        "AF_YEAR_NUM": fy, "AF_QUARTER_NUM": fq, "DATA_FEED_NAME": "MScience Demo",
+        "ENTITY_NAME": f"Demo {ticker}",
+        "ENTITY_TYPE": "Public", "TICKER_SYMBOL": ticker, "BLOOMBERG_CODE": f"{ticker} US Equity",
+        "IDENTIFIERS": f"DEMO-{ticker}",
+        "METRIC_NAME": metric, "PERIOD": "fiscal_quarter", "PRODUCT_NAME": "analysis",
+    }
+    values = (("Estimate", record["mscience_estimate"]), ("Consensus", record["consensus"]), ("Reported", record["reported"]))
+    return [{**base, "METRIC_VALUE": value, "METRIC_TYPE": kind} for kind, value in values if value != ""]
 
 
 def load_events():
@@ -320,13 +351,14 @@ def main():
             "unit": "COUNT (000's)", "tier": "T1",
         }, "no_contract", "no_contract")
 
-    # write
+    # Write a raw long-form export rather than the old analysis-only template.
+    export_rows = [raw for r, _, _ in rows for raw in raw_rows(r)]
     for name, delim in (("demo_mscience.csv", ","), ("demo_mscience.tsv", "\t")):
         with (out / name).open("w", newline="") as f:
             w = csv.writer(f, delimiter=delim)
-            w.writerow(HEADER)
-            for r, _, _ in rows:
-                w.writerow([r[h] for h in HEADER])
+            w.writerow(RAW_HEADER)
+            for r in export_rows:
+                w.writerow([r[h] for h in RAW_HEADER])
     with (out / "demo_mscience_expected.csv").open("w", newline="") as f:
         w = csv.writer(f)
         w.writerow(["match_key", "expected_outcome", "expected_rule"])
@@ -346,7 +378,7 @@ def main():
     counts = {}
     for _, o, rule in rows:
         counts[(o, rule)] = counts.get((o, rule), 0) + 1
-    print(f"wrote {len(rows)} FAKE rows ({len(events)} Kalshi events) -> {out}")
+    print(f"wrote {len(export_rows)} FAKE raw export rows ({len(events)} Kalshi events) -> {out}")
     for (o, rule), n in sorted(counts.items()):
         print(f"  {o:13s} {rule:28s} {n}")
 

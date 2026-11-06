@@ -45,13 +45,11 @@ export function Upload({ index, indexState, busy, fileName, onFile }: {
       <details style={{ marginTop: 10 }}>
         <summary>Required columns and file format</summary>
         <ul style={{ margin: "6px 0 0", paddingLeft: 18, color: "var(--ink-2)" }}>
-          <li><b>match_key</b>: <code>TICKER|Metric|YYYY|QN</code> using the fiscal year and quarter, e.g. <code>AAL|Passenger Load Factor|2026|Q3</code>. The metric is spelled exactly as in your data.</li>
-          <li><b>period_end_date</b>: last day of that quarter (YYYY-MM-DD).</li>
-          <li><b>estimate_type</b>: <code>END_OF_QUARTER</code>.</li>
-          <li><b>estimate_ts</b>: when the estimate was published. A date alone means the market price is read at 23:59 New York time the day before.</li>
-          <li><b>mscience_estimate</b>, <b>consensus</b>, <b>reported</b>: numbers. Leave reported empty if the quarter is not reported yet.</li>
-          <li><b>unit</b>: e.g. <code>COUNT (M)</code>, <code>USD (B)</code>, <code>%</code>. <b>tier</b>: <code>T1</code> or <code>T2</code>.</li>
-          <li>Optional: <b>ticker</b>, <b>fiscal_year</b>, <b>fiscal_quarter</b> (must agree with the key).</li>
+          <li><b>Use the raw MScience export.</b> Do not add a <code>match_key</code> column or reshape the spreadsheet.</li>
+          <li>The importer uses <b>TICKER_SYMBOL</b>, <b>METRIC_NAME</b>, <b>AF_YEAR_NUM</b>, and <b>AF_QUARTER_NUM</b> to build the match key locally.</li>
+          <li><b>METRIC_VALUE</b> provides the number; <b>AF_METRIC_UNIT</b> provides its unit; <b>LAST_MODIFIED</b> is the estimate timestamp; and <b>END_DATE</b> is the period end.</li>
+          <li>Rows with <b>METRIC_TYPE</b> = <code>Estimate</code>, <code>Consensus</code>, and <code>Reported</code> are combined for the same ticker, metric, fiscal year, and quarter. Location and other metadata columns are safely ignored.</li>
+          <li>A hand-made analysis CSV with <b>match_key</b> remains supported for legacy files, but it is no longer needed for MScience exports.</li>
         </ul>
       </details>
       <p className="mt-warn" style={{ marginTop: 10 }}>
