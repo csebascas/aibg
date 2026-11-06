@@ -1,4 +1,5 @@
 import type { PipelineResult, PipelineRow } from "../../lib/pipeline";
+import { kalshiEventUrl } from "../../lib/matchIndex";
 import { StatusChip, pctTxt } from "./shared";
 
 export type Filter = "all" | "matched" | "no_contract" | "pending_review" | "blocked" | "rejected";
@@ -42,7 +43,7 @@ export function Summary({ res, filter, onFilter, onTrace, traceKey }: {
                 <td><StatusChip status={r.status} /></td>
                 <td><code>{r.keyDisplay}</code></td>
                 <td>{r.status === "rejected" ? "–" : r.tier}</td>
-                <td>{r.reason}{r.rule && r.rule !== r.status ? <span className="muted"> ({r.rule})</span> : null}</td>
+                <td>{r.reason}{r.reviewEvents?.map((e) => <span key={e.eventTicker}> <a href={kalshiEventUrl(e.eventTicker)} target="_blank" rel="noreferrer" onClick={(x) => x.stopPropagation()}>Open {e.eventTicker} ↗</a></span>)}{r.rule && r.rule !== r.status ? <span className="muted"> ({r.rule})</span> : null}</td>
               </tr>
             ))}
             {!shown.length && <tr><td colSpan={5} className="muted">No rows in this group.</td></tr>}

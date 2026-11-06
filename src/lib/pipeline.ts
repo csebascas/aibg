@@ -14,6 +14,7 @@ export interface PipelineRow {
   status: "scored" | "unreported" | "no_contract" | "pending_review" | "blocked" | "rejected" | "dropped" | "k_failed";
   rule?: string; reason: string;
   row?: MsRow; event?: IndexRow; k?: KResult; input?: MkInput;
+  reviewEvents?: IndexRow[];
 }
 export interface PipelineResult {
   audit: AuditLog; manifest: RunManifest; ingest: IngestResult; selection: Selection;
@@ -71,6 +72,7 @@ export async function runPipeline(csvText: string, index: MatchIndex, opts: Pipe
   const blockedByLine = new Map(selection.blocked.map((b) => [b.row.line, b]));
   const noContract = new Set(selection.noContract.map((r) => r.line));
   const pending = new Set(selection.pendingReview.map((r) => r.line));
+  const reviewEventsByLine = new Map(selection.reviewCandidates.map((r) => [r.row.line, r.events]));
   const cleanByLine = new Map(ingest.clean.map((r) => [r.line, r]));
   const rejByLine = new Map(ingest.rejected.map((r) => [r.line, r]));
   const dropByLine = new Map(ingest.dropped.map((d) => [d.line, d]));
@@ -89,7 +91,11 @@ export async function runPipeline(csvText: string, index: MatchIndex, opts: Pipe
         else if (c.A === null) rows.push({ ...base, event: m.event, k, input, status: "unreported", reason: "Not reported yet; K is shown but not scored." });
         else rows.push({ ...base, event: m.event, k, input, status: "scored", reason: "Scored." });
       } else if (b) rows.push({ ...base, status: "blocked", rule: b.rule, reason: b.reason });
-      else if (pending.has(line)) rows.push({ ...base, status: "pending_review", rule: "pending_review", reason: "Only a PROPOSED label matches this key; waiting for a person to approve it." });
+      else if (pending.has(line)) {
+        const reviewEvents = reviewEventsByLine.get(line);
+        rows.push({ ...base, status: "pending_review", rule: reviewEvents?.length ? "auto_metric_review" : "pending_review", reviewEvents,
+          reason: reviewEvents?.length ? "A same-ticker, same-quarter Kalshi candidate has the same metric phrase; review its rules before approving." : "Only a PROPOSED label matches this key; waiting for a person to approve it." });
+      }
       else if (noContract.has(line)) rows.push({ ...base, status: "no_contract", rule: "no_contract", reason: "No approved Kalshi event has this key." });
       else rows.push({ ...base, status: "blocked", rule: "unaccounted", reason: "Row was not placed by selection." });
       continue;
