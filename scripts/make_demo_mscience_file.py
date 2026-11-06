@@ -191,7 +191,10 @@ def main():
         if ts is None:
             a = parse_time(e["open"]) + timedelta(days=2)
             b = min(close - timedelta(days=2), TODAY - timedelta(days=1))
-            ts = a + timedelta(seconds=rnd.randint(0, int((b - a).total_seconds())))
+            # The public catalog can contain a future event whose opening date
+            # is after this demo's fixed as-of date. Keep the invented export
+            # valid rather than asking randint for a negative interval.
+            ts = a if b <= a else a + timedelta(seconds=rnd.randint(0, int((b - a).total_seconds())))
         rep = ""
         if A == "auto" and e["resolved"]:
             rep = f"{truth / div:.4f}".rstrip("0").rstrip(".")
