@@ -125,6 +125,7 @@ Stack: Vite 5, React 18, TypeScript (strict), plain CSS with tokens in `src/styl
 
 ## Conventions
 
+- **Methodology log:** `docs/METHODOLOGY.md` is the single reference for how MScience rows are ingested, matched to Kalshi, screened (fiscal window, near-close, unit bracket, one-to-one), turned into K, and tested. **Any change to a rule, threshold or formula in `src/lib/{ingest,select,similar,prices,distribution,kEstimate,mkTests}.ts`, `src/components/match/Results.tsx` or `scripts/kalshi_index.py` must update that file and add a changelog row in the same commit.** Never put client values or client metric names in it.
 - Add a source: append to `SOURCES` in `src/data/sources.ts`; everything else derives from it.
 - Charts follow the repo's palette: Polymarket = `--pm` (blue), Kalshi = `--kalshi` (orange). **Orange means Kalshi only.** Outcomes: beat = `--good` green ● / `flag-beat`, missed = `--bad` red ✕ / `flag-miss`, open/unknown = hollow blue ○ / `flag-open` muted. Neutral gray (`--axis`, `--muted`) for report-day band and horizon markers. Purple `--client` = the client's own data dates. Every chart carries a `.legend` key with swatch + words. Never color alone: pair with a label or icon. One y-axis per chart. Hover tooltips on charts.
 - Keep `parseSlug` (TS) and `parse_slug` (Python) in sync.

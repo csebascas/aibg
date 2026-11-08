@@ -1,13 +1,30 @@
 import { useMemo, useRef, useState } from "react";
-import { HINT_BELOW, runMkTests, type GroupResult, type MkInput, type Resid, type SideTests } from "../../lib/mkTests";
+import { HINT_BELOW, groupResult, runMkTests, type GroupResult, type MkInput, type Resid, type SideTests } from "../../lib/mkTests";
 import type { PipelineResult } from "../../lib/pipeline";
 import { niceTicks, useWidth } from "../ContractChart";
+import { asOfFor } from "../../lib/prices";
 import { pTxt, pctTxt } from "./shared";
 
 export type Split = "all" | "T1" | "T2" | "high";
 const SPLITS: { id: Split; label: string }[] = [{ id: "all", label: "All" }, { id: "T1", label: "T1" }, { id: "T2", label: "T2" }, { id: "high", label: "High-volume only" }];
 export type KMethod = "median" | "pdf";
 const METHODS: { id: KMethod; label: string }[] = [{ id: "median", label: "50% threshold" }, { id: "pdf", label: "Distribution mean" }];
+
+/** A contract whose MScience-minus-Kalshi miss is more than 30 points from zero is shown separately, never silently dropped. Chosen AFTER seeing one such contract, so it is a robustness check, not a pre-registered rule. */
+const EXTREME_CUT = 0.3;
+
+/** Anonymous summary of one set of contracts: numbers only, no tickers, metrics or keys. */
+function summarize(s: SideTests, rows: Resid[]) {
+  const d = rows.map((r) => r.mMinusK);
+  const lo = s.paired.ci ? -s.paired.ci[1] : null, hi = s.paired.ci ? -s.paired.ci[0] : null;
+  return {
+    n: rows.length,
+    meanDiff: s.paired.meanD === null ? null : -s.paired.meanD, ci: lo === null || hi === null ? null : [lo, hi],
+    pPaired: s.paired.p, pRanked: s.wilcoxon.p, medianDiff: s.medianD === null ? null : -s.medianD,
+    mscienceCloser: d.filter((x) => x < 0).length, kalshiCloser: d.filter((x) => x > 0).length, tied: d.filter((x) => x === 0).length,
+    diffs: d,
+  };
+}
 
 const inSplit = (r: Resid, s: Split) => s === "all" || (s === "high" ? r.vol === "HIGH_VOL" : r.tier === s);
 const groupOf = (groups: GroupResult[], s: Split) =>
@@ -18,6 +35,7 @@ export function Results({ res, split, onSplit, onTrace, onDrill, traceKey, metho
   method: KMethod; onMethod: (method: KMethod) => void;
 }) {
   const [numbers, setNumbers] = useState(false);
+  const [leaveOut, setLeaveOut] = useState(false);
   const inputs = useMemo<MkInput[]>(() => method === "pdf" ? res.inputs : res.rows.flatMap((r) =>
     r.input && r.k ? [{ ...r.input, K: r.k.KMedianInterp }] : []), [method, res]);
   const tests = useMemo(() => method === "pdf" ? res.tests : runMkTests(inputs), [inputs, method, res]);
@@ -25,6 +43,17 @@ export function Results({ res, split, onSplit, onTrace, onDrill, traceKey, metho
   const disp = useMemo(() => new Map(res.rows.map((r) => [r.key, r.keyDisplay])), [res]);
   const g = groupOf(tests.groups, split);
   const n = rows.length;
+  const extreme = useMemo(() => rows.filter((r) => Math.abs(r.mMinusK) > EXTREME_CUT), [rows]);
+  const kept = useMemo(() => rows.filter((r) => Math.abs(r.mMinusK) <= EXTREME_CUT), [rows]);
+  const gKept = useMemo(() => (extreme.length && kept.length ? groupResult("without extreme", kept, "all", "all") : null), [extreme, kept]);
+  const downloadFindings = () => {
+    if (!g) return;
+    const out = { note: "Anonymous summary: numbers only. MScience minus Kalshi miss, as a share of the reported number; below 0 = MScience closer.",
+      method, group: split, extremeCutoff: EXTREME_CUT, all: summarize(g.m, rows), withoutExtreme: gKept ? summarize(gKept.m, kept) : null, extremeCount: extreme.length };
+    const a = document.createElement("a");
+    a.href = URL.createObjectURL(new Blob([JSON.stringify(out, null, 1)], { type: "application/json" }));
+    a.download = "findings_summary.json"; a.click(); URL.revokeObjectURL(a.href);
+  };
 
   return (
     <div className="card card-pad mt-sec" id="mt-results">
@@ -41,7 +70,30 @@ export function Results({ res, split, onSplit, onTrace, onDrill, traceKey, metho
       <p className="muted" style={{ marginTop: 6 }}>{method === "median" ? "50% threshold uses the point where the cleaned Kalshi ladder crosses 50%." : "Distribution mean uses the mean of Kalshi’s reconstructed probability curve."}</p>
       {tests.excluded.length > 0 && <p className="muted" style={{ marginTop: 6 }}>{tests.excluded.length} {tests.excluded.length === 1 ? "row" : "rows"} could not be compared (for example a reported number of 0). They are listed in the audit log.</p>}
 
-      {g && n > 0 && <ErrorDifferenceModel s={g.m} rows={rows} disp={disp} onPick={(k) => { onTrace(k); onDrill(k); }} />}
+      {g && n > 0 && extreme.length > 0 && gKept && (
+        <label className="mt-row" style={{ marginTop: 8, cursor: "pointer" }}>
+          <input type="checkbox" checked={leaveOut} onChange={(e) => setLeaveOut(e.target.checked)} />
+          <span> Leave out the {extreme.length} far-out {extreme.length === 1 ? "contract" : "contracts"} (more than {EXTREME_CUT * 100} points from zero)</span>
+          <span className="muted"> · the cutoff was picked after seeing one, so treat this as a check</span>
+        </label>
+      )}
+
+      {g && n > 0 && (
+        <ErrorDifferenceModel s={leaveOut && gKept ? gKept.m : g.m} rows={leaveOut && gKept ? kept : rows} disp={disp} onPick={(k) => { onTrace(k); onDrill(k); }}
+          title={leaveOut && gKept ? `Without the ${extreme.length} far-out ${extreme.length === 1 ? "contract" : "contracts"}` : "Average contract-level error difference"} />
+      )}
+
+      {g && n > 0 && (() => {
+        const a = summarize(leaveOut && gKept ? gKept.m : g.m, leaveOut && gKept ? kept : rows);
+        return (
+          <p className="mt-sent" style={{ marginTop: 8 }}>
+            MScience was closer on <b>{a.mscienceCloser}</b> contracts and Kalshi on <b>{a.kalshiCloser}</b>{a.tied ? ` (${a.tied} tied)` : ""}. Typical (median) gap: <b>{a.medianDiff === null ? "–" : pctTxt(a.medianDiff)}</b>.{" "}
+            <button className="btn" onClick={downloadFindings}>Download numbers for the slides</button>
+          </p>
+        );
+      })()}
+
+      <TimingCheck res={res} />
 
       {n === 0 ? <div className="empty">No scored reports in this group yet.</div> : (
         <details className="mt-how mt-detail-list">
@@ -93,9 +145,40 @@ export function Results({ res, split, onSplit, onTrace, onDrill, traceKey, metho
   );
 }
 
+/** Were the scored estimates made in time to be forecasts? Runs on the scored rows only, in this tab. */
+function TimingCheck({ res }: { res: PipelineResult }) {
+  const flagged = useMemo(() => {
+    const out: { key: string; hoursBefore: number | null; same: boolean; late: boolean }[] = [];
+    for (const r of res.rows) {
+      if (r.status !== "scored" || !r.row || !r.event) continue;
+      const hoursBefore = r.event.closeTs === null ? null : (r.event.closeTs - asOfFor(r.row)) / 3600;
+      const late = hoursBefore !== null && hoursBefore < 72;
+      const A = r.input?.A ?? null;
+      const same = A !== null && Math.abs(r.row.M - A) <= 0.0005 * Math.abs(A);
+      if (late || same) out.push({ key: r.keyDisplay, hoursBefore, same, late });
+    }
+    return out;
+  }, [res]);
+  const scored = res.rows.filter((r) => r.status === "scored").length;
+  const keys = [...new Set(flagged.map((f) => f.key))];
+  return (
+    <details className="mt-how" id="timing-title">
+      <summary><b>Timing check</b>: {flagged.length === 0 ? "all clear" : `${flagged.length} of ${scored} estimates worth a look`}</summary>
+      {flagged.length === 0 ? <p className="mt-sent">Each of the {scored} scored estimates was made at least 3 days before Kalshi&rsquo;s market closed, and none equals the reported number exactly.</p> : (
+        <>
+          <p className="mt-sent"><b>{flagged.length}</b> of {scored} scored estimates {flagged.length === 1 ? "needs" : "need"} a look, across <b>{keys.length}</b> {keys.length === 1 ? "contract" : "contracts"}. Estimates that equal the reported number exactly, or came less than 3 days before the market closed, may have been made after the report.</p>
+          <div className="mt-scroll"><table className="mt-table"><thead><tr><th>Contract</th><th className="num">Hours before market close</th><th>Why</th></tr></thead>
+            <tbody>{flagged.slice(0, 40).map((f, i) => <tr key={i}><td>{f.key}</td><td className="num">{f.hoursBefore === null ? "–" : Math.round(f.hoursBefore)}</td><td>{[f.same ? "Equals the reported number" : "", f.late ? "Within 3 days of the close" : ""].filter(Boolean).join("; ")}</td></tr>)}</tbody></table></div>
+          <p className="muted">If an estimate equals the reported number but was made days before the report, it is probably just an accurate forecast. If it was made on or after the report day, ask MScience how it was produced.</p>
+        </>
+      )}
+    </details>
+  );
+}
+
 /** The primary model, stated in the direction users naturally ask for: MScience error minus Kalshi error. */
-function ErrorDifferenceModel({ s, rows, disp, onPick }: { s: SideTests; rows: Resid[]; disp: Map<string, string>; onPick: (key: string) => void }) {
-  const p = s.paired.p;
+function ErrorDifferenceModel({ s, rows, disp, onPick, title = "Average contract-level error difference" }: { s: SideTests; rows: Resid[]; disp: Map<string, string>; onPick: (key: string) => void; title?: string }) {
+  const p = s.paired.p, hid = `em-${title.replace(/\W+/g, "-")}`;
   if (s.paired.tooFew || s.paired.meanD === null || s.paired.ci === null || p === null) {
     return <div className="mt-error-model"><h4>Error-difference model</h4><p>There are not yet enough paired reported values to estimate MScience error − Kalshi error.</p></div>;
   }
@@ -107,8 +190,8 @@ function ErrorDifferenceModel({ s, rows, disp, onPick }: { s: SideTests; rows: R
   const winner = delta < 0 ? "MScience had the lower error" : delta > 0 ? "Kalshi had the lower error" : "They had the same average error";
   const evidence = significant ? "The difference is statistically significant at the 5% level." : "The data do not establish a statistically significant difference at the 5% level.";
   return (
-    <section className="mt-error-model" aria-labelledby="error-model-title">
-      <h4 id="error-model-title">Average contract-level error difference</h4>
+    <section className="mt-error-model" aria-labelledby={hid}>
+      <h4 id={hid}>{title}</h4>
       <div className="mt-callout-row">
         <div className="mt-big-callout"><b className={delta < 0 ? "mt-delta-good" : delta > 0 ? "mt-delta-bad" : ""}>{pctTxt(delta)}</b><span>MScience error − Kalshi error</span></div>
         <div className="mt-n-callout" aria-label={`Sample size: ${s.n} contract-quarters`}><span>N</span><b>{s.n}</b><small>contract-quarters</small></div>

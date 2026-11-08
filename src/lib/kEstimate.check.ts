@@ -24,7 +24,7 @@ const matched = (key: string, C: number | null = 99): Matched => {
   const parts = { ticker: "AAL", metric: key, fiscalYear: 2026, fiscalQuarter: 3 as const };
   const row: MsRow = { line: 2, matchKey: `AAL|${key.toLowerCase()}|2026|Q3`, keyDisplay: `AAL|${key}|2026|Q3`, parts, periodEnd: "2026-09-30", estimateType: "END_OF_QUARTER", estimateTs: T, estimateDate: "2026-10-20", dateOnly: false, M: 101, C, A: null, unit: "", unitKind: "unknown", tier: "T1" };
   const event = { eventTicker: `E-${key}`, strikeType: "ABOVE", strikes, settlementTs: T } as IndexRow;
-  return { row, event, daysAfterPeriodEnd: 20 };
+  return { row, event, daysAfterPeriodEnd: 20, via: "exact_key" };
 };
 
 const a = new AuditLog("t");

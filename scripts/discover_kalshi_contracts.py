@@ -4,6 +4,7 @@ Only Kalshi's public series, event, market and rule metadata is requested.  The 
 is a ticker symbol; no client CSV fields or metric names ever leave this machine.
 """
 import argparse
+import json
 import re
 import sys
 import unicodedata
@@ -108,12 +109,62 @@ def discover_many(api: Api, tickers: list[str], aliases: dict[str, str] | None =
     return total_series, total_markets
 
 
+def quarterly_kpi_series(series: list[dict], aliases: dict[str, str]) -> dict[str, list[str]]:
+    """Every quarterly KPI series on Kalshi whose owner is a public ticker we can name from public text.
+
+    Annual series are skipped: a series whose code is another series' code plus "A" (KXGOOGA next to KXGOOG) or whose
+    title says "annual". Owner = SEC's unambiguous company name for the series title, else the series code itself
+    (KX + ticker) when that ticker is a known one. Series with no confident owner are left out, never guessed.
+    """
+    codes = {str(s.get("ticker")) for s in series}
+    known = set(aliases.values())
+    out: dict[str, list[str]] = {}
+    for s in series:
+        code, title = str(s.get("ticker") or ""), str(s.get("title") or "")
+        if "kpi" not in title.lower() or "annual" in title.lower() or (code.endswith("A") and code[:-1] in codes):
+            continue
+        owner = aliases.get(name_key(title, SERIES_NOISE))
+        if owner is None and code.startswith("KX") and (code[2:] in known or (not known and re.fullmatch(r"[A-Z]{1,5}", code[2:]))):
+            owner = code[2:]  # without SEC's name list the series code is the only owner signal; the dry run is for eyeballing it
+        if owner:
+            out.setdefault(owner, []).append(code)
+    return {t: list(dict.fromkeys(v)) for t, v in out.items()}
+
+
 def main() -> None:
     ap = argparse.ArgumentParser(description="Save public Kalshi metadata for an exact company ticker; never downloads price history.")
-    ap.add_argument("--ticker", nargs="+", required=True, help="one or more company tickers, e.g. TSLA AMZN")
+    ap.add_argument("--ticker", nargs="+", help="one or more company tickers, e.g. TSLA AMZN")
+    ap.add_argument("--all-kpi", action="store_true", help="every quarterly KPI series on Kalshi whose company can be named from public text")
+    ap.add_argument("--dry-run", action="store_true", help="with --all-kpi: list what would be fetched, write nothing")
+    ap.add_argument("--exclude", nargs="*", default=[], help="with --all-kpi: tickers to leave out")
+    ap.add_argument("--skip-stored", action="store_true", help="with --all-kpi: skip series already in the local store")
     ap.add_argument("--series-for", action="append", default=[], metavar="TICKER=KXSERIES", help="public Kalshi series selected locally by the browser")
     ap.add_argument("--sleep", type=float, default=0.4, help="minimum seconds between public API requests")
     args = ap.parse_args()
+    if args.all_kpi:
+        api = Api(args.sleep)
+        directory = list(api.pages("/series", "series", category="Financials"))
+        found = quarterly_kpi_series(directory, fetch_company_aliases())
+        found = {t: v for t, v in found.items() if t not in {x.upper() for x in args.exclude}}
+        if args.skip_stored:
+            have = {p.parent.parent.name and json.loads(p.read_text()).get("series") for p in cs.PUBLIC.glob("kalshi/*/meta.json")}
+            found = {t: [x for x in v if x not in have] for t, v in found.items()}
+            found = {t: v for t, v in found.items() if v}
+        print(f"{sum(len(v) for v in found.values())} quarterly KPI series across {len(found)} tickers")
+        for t, v in sorted(found.items()):
+            print(f"  {t}: {' '.join(v)}")
+        if args.dry_run:
+            return
+        total_series = total_markets = 0
+        for t, v in sorted(found.items()):
+            n, m = discover(api, t, directory, {}, v)
+            total_series += n; total_markets += m
+            print(f"{t}: {n} series, {m} contracts", flush=True)
+        rows = cs.rebuild_index()
+        print(f"all-kpi discovery: {total_series} series, {total_markets} contracts, {api.n} public requests; local store has {len(rows)} contracts")
+        return
+    if not args.ticker:
+        ap.error("give --ticker or --all-kpi")
     tickers = list(dict.fromkeys(t.upper() for t in args.ticker))
     explicit: dict[str, list[str]] = {}
     for pair in args.series_for:

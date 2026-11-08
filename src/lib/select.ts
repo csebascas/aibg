@@ -2,18 +2,24 @@
 // safety checks (1-to-1, fiscal window, unit bracket). Every decision is written to the audit log as it happens.
 // Pure function: no network, no React. Audit records carry the match key, rule names and ratios only, never CSV text.
 
+import { aliasTicker } from "./keys";
+import { asOfFor } from "./prices";
 import { type AuditLog, DEFAULT_THRESHOLDS, type Thresholds } from "./audit";
 import type { MsRow } from "./ingest";
 import { type IndexRow, type MatchIndex, groupByKey } from "./matchIndex";
+import { AUTO_MARGIN, AUTO_SCORE, REVIEW_SCORE, metricSimilarity } from "./similar";
 
-export interface Matched { row: MsRow; event: IndexRow; /** null while an active Kalshi event has not settled. */ daysAfterPeriodEnd: number | null }
+export interface Matched { row: MsRow; event: IndexRow; /** null while an active Kalshi event has not settled. */ daysAfterPeriodEnd: number | null; via: "exact_key" | "auto_exact_key" | "auto_similar_key" }
 export interface Blocked { row: MsRow; rule: string; reason: string }
-export interface ReviewCandidate { row: MsRow; events: IndexRow[] }
+/** similarity: events were found by similar wording (best first), not an exact phrase; scores line up with events. */
+export interface ReviewCandidate { row: MsRow; events: IndexRow[]; similarity?: number[] }
 export interface Selection { matched: Matched[]; noContract: MsRow[]; pendingReview: MsRow[]; reviewCandidates: ReviewCandidate[]; blocked: Blocked[] }
 
 /** How far (in units of the ladder's own span, at least 25% of its top strike) M or C may sit outside the strikes. */
 const BRACKET_SLACK = 0.25;
 
+/** Estimates this close to (or after) the market close are not counted: see accept(). */
+export const NEAR_CLOSE_HOURS = 48;
 const dayMs = 86400000;
 const periodEndMs = (iso: string) => Date.parse(`${iso}T00:00:00Z`);
 const phrase = (s: string) => s.normalize("NFC").toLowerCase().replace(/[^a-z0-9]+/g, " ").trim();
@@ -45,7 +51,7 @@ export function selectContracts(rows: MsRow[], index: MatchIndex, audit: AuditLo
     out.blocked.push({ row, rule, reason });
     audit.log({ stage: "select", matchKey: row.matchKey, eventTicker, action: "BLOCKED", rule, inputs, result, reason });
   };
-  const accept = (row: MsRow, ev: IndexRow, rule: "exact_key" | "auto_exact_key") => {
+  const accept = (row: MsRow, ev: IndexRow, rule: Matched["via"], extra: Record<string, unknown> = {}) => {
     // Fiscal-quarter window: settlement 0..75 days after period_end_date. Catches fiscal-vs-calendar labelling mistakes.
     const [minD, maxD] = thresholds.fiscalWindowDays;
     const days = ev.settlementTs === null ? null : (ev.settlementTs * 1000 - periodEndMs(row.periodEnd)) / dayMs;
@@ -54,15 +60,22 @@ export function selectContracts(rows: MsRow[], index: MatchIndex, audit: AuditLo
         { period_end_date: row.periodEnd, settlement_ts: ev.settlementTs }, { days_after_period_end: Math.round(days), max_allowed: maxD }, ev.eventTicker);
       return;
     }
+    // Kalshi leaves a market open for about a day after the company reports (DoorDash: released 4:05pm ET, market closed the next afternoon),
+    // so an estimate made in the last 2 days before the close may have been made after the answer was public. Those are not forecasts.
+    if (ev.closeTs !== null && asOfFor(row) >= ev.closeTs - NEAR_CLOSE_HOURS * 3600) {
+      block(row, "near_close", `The estimate was made within ${NEAR_CLOSE_HOURS} hours of Kalshi's market closing (or after it); the company may already have reported, so it is not treated as a forecast.`,
+        { estimate_as_of: asOfFor(row), market_close_ts: ev.closeTs }, { hours_before_close: Math.round((ev.closeTs - asOfFor(row)) / 3600) }, ev.eventTicker);
+      return;
+    }
     if (!bracketsLadder(ev.strikes, row.M, row.C)) {
       const hi = Math.max(...ev.strikes, 0);
       block(row, "unit_bracket", "Neither M nor C is anywhere near the strike range; probably a units bug.",
         { strike_min: ev.strikes.length ? Math.min(...ev.strikes) : null, strike_max: ev.strikes.length ? hi : null }, { m_over_strike_max: hi ? row.M / hi : null }, ev.eventTicker);
       return;
     }
-    out.matched.push({ row, event: ev, daysAfterPeriodEnd: days === null ? null : Math.round(days) });
+    out.matched.push({ row, event: ev, daysAfterPeriodEnd: days === null ? null : Math.round(days), via: rule });
     audit.log({ stage: "select", matchKey: row.matchKey, eventTicker: ev.eventTicker, action: "ACCEPTED", rule, inputs: { period_end_date: row.periodEnd },
-      result: { days_after_period_end: days === null ? null : Math.round(days), n_strikes: ev.strikes.length }, reason: days === null ? "Exact Kalshi match on an active event; settlement timing will be checked when it resolves." : rule === "auto_exact_key" ? "Unique exact Kalshi phrase match passed safety checks." : "Exact key match on an APPROVED event; fiscal window and unit bracket passed." });
+      result: { days_after_period_end: days === null ? null : Math.round(days), n_strikes: ev.strikes.length, ...extra }, reason: rule === "auto_similar_key" ? "Similar wording, clearly the best candidate for this ticker and quarter; fiscal window and unit bracket passed." : days === null ? "Exact Kalshi match on an active event; settlement timing will be checked when it resolves." : rule === "auto_exact_key" ? "Unique exact Kalshi phrase match passed safety checks." : "Exact key match on an APPROVED event; fiscal window and unit bracket passed." });
   };
 
   for (const row of rows) {
@@ -86,7 +99,7 @@ export function selectContracts(rows: MsRow[], index: MatchIndex, audit: AuditLo
         // Kalshi event/series codes are not a reliable company identity (a
         // Tesla-deliveries event can carry a legacy KXAMZN code). The index's
         // public title/rules-derived ticker is the identity used here.
-        const events = index.rows.filter((e) => e.labelStatus === "UNLABELED" && e.ticker === row.parts.ticker && e.fiscalYear === row.parts.fiscalYear && e.fiscalQuarter === row.parts.fiscalQuarter && e.kalshiMetricPhrase !== null && phrase(e.kalshiMetricPhrase) === phrase(row.parts.metric));
+        const events = index.rows.filter((e) => e.labelStatus === "UNLABELED" && aliasTicker(e.ticker) === aliasTicker(row.parts.ticker) && e.fiscalYear === row.parts.fiscalYear && e.fiscalQuarter === row.parts.fiscalQuarter && e.kalshiMetricPhrase !== null && phrase(e.kalshiMetricPhrase) === phrase(row.parts.metric));
         if (events.length === 1) {
           accept(row, events[0]!, "auto_exact_key");
           continue;
@@ -96,8 +109,25 @@ export function selectContracts(rows: MsRow[], index: MatchIndex, audit: AuditLo
           out.reviewCandidates.push({ row, events });
           audit.log({ stage: "select", matchKey: row.matchKey, eventTicker: events[0]!.eventTicker, action: "FLAGGED", rule: "auto_metric_review", inputs: {}, result: { candidates: events.map((e) => e.eventTicker) }, reason: "An unlabelled Kalshi event has the same ticker, fiscal quarter, and metric phrase; review its rules before approving." });
         } else {
-          out.noContract.push(row);
-          audit.log({ stage: "select", matchKey: row.matchKey, action: "REJECTED", rule: "no_contract", inputs: {}, result: { candidates: cands.length }, reason: cands.length ? "Only UNLABELED or REJECTED events carry this key." : "No Kalshi event in the index has this key (normal: many KPIs have no market)." });
+          // No exact phrase: rank this ticker + quarter's unlabelled events by wording. A clear winner without a
+          // meaning-changing word difference matches (still behind the fiscal window and unit bracket); a plausible
+          // one goes to review, best first; anything weaker is no contract.
+          const pool = index.rows.filter((e) => e.labelStatus === "UNLABELED" && aliasTicker(e.ticker) === aliasTicker(row.parts.ticker) && e.fiscalYear === row.parts.fiscalYear && e.fiscalQuarter === row.parts.fiscalQuarter && e.kalshiMetricPhrase !== null);
+          const ranked = pool.map((e) => ({ e, ...metricSimilarity(row.parts.metric, e.kalshiMetricPhrase!) })).sort((a, b) => b.score - a.score);
+          const best = ranked[0], second = ranked[1];
+          if (best && best.score >= AUTO_SCORE && !best.conflict && (!second || second.score <= best.score - AUTO_MARGIN)) {
+            accept(row, best.e, "auto_similar_key", { similarity: Math.round(best.score * 100) / 100 });
+            continue;
+          }
+          const maybe = ranked.filter((x) => x.score >= REVIEW_SCORE);
+          if (maybe.length) {
+            out.pendingReview.push(row);
+            out.reviewCandidates.push({ row, events: maybe.map((x) => x.e), similarity: maybe.map((x) => Math.round(x.score * 100) / 100) });
+            audit.log({ stage: "select", matchKey: row.matchKey, eventTicker: maybe[0]!.e.eventTicker, action: "FLAGGED", rule: "similar_metric_review", inputs: {}, result: { candidates: maybe.map((x) => x.e.eventTicker), similarity: maybe.map((x) => Math.round(x.score * 100) / 100), meaning_conflict: maybe[0]!.conflict }, reason: "A same-ticker, same-quarter Kalshi event has similar wording; review its rules before approving." });
+          } else {
+            out.noContract.push(row);
+            audit.log({ stage: "select", matchKey: row.matchKey, action: "REJECTED", rule: "no_contract", inputs: {}, result: { candidates: cands.length }, reason: cands.length ? "Only UNLABELED or REJECTED events carry this key." : "No Kalshi event in the index has this key (normal: many KPIs have no market)." });
+          }
         }
       }
       continue;
@@ -111,6 +141,17 @@ export function selectContracts(rows: MsRow[], index: MatchIndex, audit: AuditLo
     }
 
     accept(row, ev, "exact_key");
+  }
+
+  // Two different M Science metrics landing on one Kalshi event without a person approving it is a wording error: neither keeps it.
+  const byEvent = new Map<string, Matched[]>();
+  for (const m of out.matched) if (m.via !== "exact_key") byEvent.set(m.event.eventTicker, [...(byEvent.get(m.event.eventTicker) ?? []), m]);
+  for (const [evTicker, ms] of byEvent) {
+    if (new Set(ms.map((m) => m.row.matchKey)).size < 2) continue;
+    for (const m of ms) {
+      out.matched.splice(out.matched.indexOf(m), 1);
+      block(m.row, "one_to_one", "Several different M Science metrics were matched to this Kalshi event automatically; needs a human to pick.", {}, { event: evTicker }, evTicker);
+    }
   }
   return out;
 }

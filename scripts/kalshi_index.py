@@ -66,8 +66,19 @@ WINDOW = (-21, 75)
 
 RULE_RE = re.compile(
     r"reports\s+(?P<dir>above|below|at least|at most|between|exactly)?\s*"
-    r"(?P<num>\$?[\d][\d.,]*)\s*(?P<unit>%|million|billion|thousand|trillion|[kmbt]\b)?\s+"
+    r"(?P<num>\$?-?[\d][\d.,]*)\s*(?P<unit>%|million|billion|thousand|trillion|[kmbt]\b)?\s+"
     r"(?P<phrase>.+?)\s+in\s+(?:(?P<q>Q[1-4])\s+)?(?:fiscal\s+)?(?P<year>\d{4})\b",
+    re.I | re.S,
+)
+# Older Kalshi events word the rule differently and put the year before the quarter:
+#   "If Coinbase has more than 468 billion total volume in 2024 Q1"
+#   "If Netflix adds 2 million subscribers or more in 2024 Q1"
+LEGACY_RULE_RE = re.compile(
+    r"\b(?:has|have)\s+(?:added\s+)?(?P<dir>more than|at least|less than|at most)\s+"
+    r"(?P<num>\$?-?[\d][\d.,]*)\s*(?P<unit>%|million|billion|thousand|trillion|[kmbt]\b)?\s+"
+    r"(?P<phrase>.+?)\s+in\s+(?:(?P<year>\d{4})\s+(?P<q>Q[1-4])|(?P<q3>Q[1-4])\s+(?P<year3>\d{4}))\b"
+    r"|\badds\s+(?P<num2>\$?-?[\d][\d.,]*)\s*(?P<unit2>%|million|billion|thousand|trillion|[kmbt]\b)?\s+"
+    r"(?P<phrase2>.+?)\s+or more\s+in\s+(?P<year2>\d{4})\s+(?P<q2>Q[1-4])\b",
     re.I | re.S,
 )
 TITLE_Q_RE = re.compile(r"\bin\s+(Q[1-4])\b", re.I)
@@ -80,14 +91,25 @@ def norm_phrase(s: str) -> str:
 
 def parse_rules(text: str) -> dict | None:
     """Pull direction / metric phrase / year / quarter out of one market's rules text; None if no match."""
-    m = RULE_RE.search((text or "").split("\n\n")[0] if text else "")
+    first = (text or "").split("\n\n")[0] if text else ""
+    m = RULE_RE.search(first)
+    if m:
+        return {
+            "direction": (m["dir"] or "").lower() or None,
+            "phrase": re.sub(r"\s+", " ", m["phrase"]).strip(),
+            "quarter": int(m["q"][1]) if m["q"] else None,
+            "year": int(m["year"]),
+        }
+    m = LEGACY_RULE_RE.search(first)
     if not m:
         return None
+    # "more than X" and "X or more" are both ladders of "above" strikes (at-least vs greater-than is a tie-only difference).
+    direction = (m["dir"] or "").lower()
     return {
-        "direction": (m["dir"] or "").lower() or None,
-        "phrase": re.sub(r"\s+", " ", m["phrase"]).strip(),
-        "quarter": int(m["q"][1]) if m["q"] else None,
-        "year": int(m["year"]),
+        "direction": "above" if direction in ("more than", "at least", "") else "below",
+        "phrase": re.sub(r"\s+", " ", m["phrase"] or m["phrase2"]).strip(),
+        "quarter": int((m["q"] or m["q2"] or m["q3"])[1]),
+        "year": int(m["year"] or m["year2"] or m["year3"]),
     }
 
 

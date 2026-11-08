@@ -15,7 +15,7 @@ export const TICKER_ALIASES: Record<string, string> = {
 };
 
 const squash = (s: string) => s.replace(/\s+/g, " ").trim();
-const aliasTicker = (t: string) => { const u = squash(t).toUpperCase(); return TICKER_ALIASES[u] ?? u; };
+export const aliasTicker = (t: string) => { const u = squash(t).toUpperCase(); return TICKER_ALIASES[u] ?? u; };
 
 // Strings only; the metric's case is kept so a built key still reads well. Compare with normalizeKey.
 export function buildKey(p: KeyParts): string {

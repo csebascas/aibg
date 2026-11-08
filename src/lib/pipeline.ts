@@ -73,6 +73,7 @@ export async function runPipeline(csvText: string, index: MatchIndex, opts: Pipe
   const noContract = new Set(selection.noContract.map((r) => r.line));
   const pending = new Set(selection.pendingReview.map((r) => r.line));
   const reviewEventsByLine = new Map(selection.reviewCandidates.map((r) => [r.row.line, r.events]));
+  const similarByLine = new Set(selection.reviewCandidates.filter((r) => r.similarity).map((r) => r.row.line));
   const cleanByLine = new Map(ingest.clean.map((r) => [r.line, r]));
   const rejByLine = new Map(ingest.rejected.map((r) => [r.line, r]));
   const dropByLine = new Map(ingest.dropped.map((d) => [d.line, d]));
@@ -93,8 +94,8 @@ export async function runPipeline(csvText: string, index: MatchIndex, opts: Pipe
       } else if (b) rows.push({ ...base, status: "blocked", rule: b.rule, reason: b.reason });
       else if (pending.has(line)) {
         const reviewEvents = reviewEventsByLine.get(line);
-        rows.push({ ...base, status: "pending_review", rule: reviewEvents?.length ? "auto_metric_review" : "pending_review", reviewEvents,
-          reason: reviewEvents?.length ? "A same-ticker, same-quarter Kalshi candidate has the same metric phrase; review its rules before approving." : "Only a PROPOSED label matches this key; waiting for a person to approve it." });
+        rows.push({ ...base, status: "pending_review", rule: reviewEvents?.length ? (similarByLine.has(line) ? "similar_metric_review" : "auto_metric_review") : "pending_review", reviewEvents,
+          reason: reviewEvents?.length ? (similarByLine.has(line) ? "A same-ticker, same-quarter Kalshi event has similar wording (best first); review its rules before approving." : "A same-ticker, same-quarter Kalshi candidate has the same metric phrase; review its rules before approving.") : "Only a PROPOSED label matches this key; waiting for a person to approve it." });
       }
       else if (noContract.has(line)) rows.push({ ...base, status: "no_contract", rule: "no_contract", reason: "No approved Kalshi event has this key." });
       else rows.push({ ...base, status: "blocked", rule: "unaccounted", reason: "Row was not placed by selection." });
