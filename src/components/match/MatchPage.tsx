@@ -4,6 +4,7 @@ import { type PipelineResult, runPipeline } from "../../lib/pipeline";
 import { AccuracyOverview } from "./AccuracyOverview";
 import { ContractQuarterDetail } from "./ContractQuarterDetail";
 import { ContractWorkbench } from "./ContractWorkbench";
+import { Results, type KMethod, type Split } from "./Results";
 import { Upload } from "./Upload";
 import "./match.css";
 
@@ -16,6 +17,8 @@ export function MatchPage() {
   const [busy, setBusy] = useState(false);
   const [err, setErr] = useState<string | null>(null);
   const [contractKey, setContractKey] = useState<string | null>(null);
+  const [split, setSplit] = useState<Split>("all");
+  const [method, setMethod] = useState<KMethod>("median");
 
   useEffect(() => {
     let live = true;
@@ -38,11 +41,12 @@ export function MatchPage() {
     <Upload index={index} indexState={indexState} busy={busy} fileName={fileName} onFile={onFile} />
     {err && <div className="mt-warn"><b>The run stopped.</b> {err}</div>}
     {res && <>
-      <AccuracyOverview res={res} method="median" />
+      <AccuracyOverview res={res} method={method} />
       <section className="mt-workspace" aria-label="Contract-quarter explorer">
         <ContractWorkbench res={res} selectedKey={contractKey} onOpen={setContractKey} />
-        {contractKey ? <ContractQuarterDetail key={contractKey} res={res} contractKey={contractKey} method="median" onTrace={() => undefined} /> : <aside className="mt-inspector-empty"><h3>No reported contract-quarter selected</h3><p>Choose a scored quarter to compare each M Science estimate with Kalshi at that same publication time.</p></aside>}
+        {contractKey ? <ContractQuarterDetail key={contractKey} res={res} contractKey={contractKey} method={method} onTrace={() => undefined} /> : <aside className="mt-inspector-empty"><h3>No reported contract-quarter selected</h3><p>Choose a scored quarter to compare each M Science estimate with Kalshi at that same publication time.</p></aside>}
       </section>
+      <section className="mt-evidence-section"><h3>Evidence and robustness checks</h3><p>These graphs show the contract-level distribution, confidence range, and the effect of the far-out observation.</p><Results res={res} split={split} onSplit={setSplit} method={method} onMethod={setMethod} onTrace={() => undefined} onDrill={setContractKey} traceKey={contractKey ?? ""} /></section>
     </>}
   </div>;
 }
