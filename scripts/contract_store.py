@@ -144,7 +144,10 @@ def write_minutes(venue: str, cid: str, cols: dict, fetched_days: list[str], fet
         if day_key(int(t)) in asked:  # fresh rows win
             merged[int(t)] = (int(t), *(cols[k][i] if k in cols else None for k in keys[1:]))
     ts = sorted(merged)
-    if ts:
+    if ts or not path.exists():
+        # A queried but completely illiquid contract has valid evidence: zero
+        # returned candles. Persist an empty, typed parquet file so readers and
+        # the coverage audit can distinguish it from a fetch that never ran.
         table = pa.table({k: pa.array([merged[t][i] for t in ts], pa.int32() if k == "t" else pa.float64())
                           for i, k in enumerate(keys)})
         tmp = path.with_suffix(f".tmp{os.getpid()}")

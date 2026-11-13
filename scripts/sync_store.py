@@ -68,7 +68,12 @@ def env() -> dict:
 
 
 def local_files() -> dict:
-    """bucket key (contracts/<venue>/<TICKER>/<id>/<file>) -> local path, for every contract with a meta.json."""
+    """Complete public contract triplets eligible for the shared bucket.
+
+    A metadata-only discovery record is useful locally, but publishing it would
+    make a bucket reader believe the contract is available even though it has
+    no price evidence.  Require all three allow-listed files atomically.
+    """
     out = {}
     for meta in cs.PUBLIC.glob("*/*/meta.json"):
         venue, cid = meta.parts[-3], meta.parts[-2]
@@ -78,9 +83,11 @@ def local_files() -> dict:
         if not TICKER.match(ticker):
             print(f"skip {venue}/{cid} (meta.json has no usable ticker: {ticker!r})")
             continue
-        for name in SYNCED:
-            if (meta.parent / name).exists():
-                out[f"{PREFIX}{venue}/{ticker}/{cid}/{name}"] = meta.parent / name
+        paths = {name: meta.parent / name for name in SYNCED}
+        if not all(path.exists() for path in paths.values()):
+            continue
+        for name, path in paths.items():
+            out[f"{PREFIX}{venue}/{ticker}/{cid}/{name}"] = path
     return out
 
 
