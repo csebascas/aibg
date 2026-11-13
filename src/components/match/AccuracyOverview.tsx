@@ -16,6 +16,7 @@ function summary(points: Point[]) {
 
 /** Main answer: each M Science publication is one observation, never collapsed. */
 export function AccuracyOverview({ res, method }: { res: PipelineResult; method: KMethod }) {
+  const hasDateOnly = res.rows.some((row) => row.status === "scored" && row.row?.dateOnly);
   const points = useMemo<Point[]>(() => res.rows.flatMap((row) => {
     if (row.status !== "scored" || !row.row || !row.k || !row.input || row.input.A === null || row.input.A === 0) return [];
     const K = method === "median" ? row.k.KMedianInterp : row.input.K;
@@ -31,7 +32,7 @@ export function AccuracyOverview({ res, method }: { res: PipelineResult; method:
   const settledQuarters = new Set(res.rows.filter((r) => r.status === "scored").map((r) => r.key)).size;
   const maxError = Math.max(all.m ?? 0, all.k ?? 0, .001), maxAdvantage = Math.max(...timing.map((t) => Math.abs(t.result.advantage ?? 0)), .001);
   return <section className="mt-accuracy" aria-labelledby="accuracy-title">
-    <div><h3 id="accuracy-title">Overall accuracy</h3><p><b>{matchedQuarters}</b> matched contract-quarters · <b>{settledQuarters}</b> settled quarters with actuals · every M Science publication is one comparison with Kalshi at that exact timestamp.</p></div>
+    <div><h3 id="accuracy-title">Overall accuracy</h3><p><b>{matchedQuarters}</b> matched contract-quarters · <b>{settledQuarters}</b> settled quarters with actuals · Kalshi is sampled at the supplied publication time{hasDateOnly ? ", with date-only rows using the prior market close" : ""}.</p></div>
     {all.n ? <>
       <div className="mt-accuracy-kpis"><div><span>M Science closer</span><b>{Math.round((all.wins ?? 0) * 100)}%</b><small>{Math.round((all.wins ?? 0) * all.n)} of {all.n} estimates</small></div><div><span>Average M Science error</span><b>{pctTxt(all.m!)}</b><small>distance from actual</small></div><div><span>Average Kalshi error</span><b>{pctTxt(all.k!)}</b><small>at publication time</small></div><div><span>Average advantage</span><b>{all.advantage! >= 0 ? "M Science " : "Kalshi "}{pctTxt(Math.abs(all.advantage!))}</b><small>lower error on average</small></div></div>
       <div className="mt-overview-graphs"><div><h4>Average error</h4><div className="mt-error-bar"><span>M Science</span><i><b className="m" style={{ width: `${((all.m ?? 0) / maxError) * 100}%` }} /></i><strong>{pctTxt(all.m!)}</strong></div><div className="mt-error-bar"><span>Kalshi</span><i><b className="k" style={{ width: `${((all.k ?? 0) / maxError) * 100}%` }} /></i><strong>{pctTxt(all.k!)}</strong></div></div><div><h4>Advantage by timing</h4><div className="mt-advantage-bars">{timing.map(({ window, result }) => <div key={window.label}><span>{window.label}</span><i><b className={result.advantage !== null && result.advantage >= 0 ? "m" : "k"} style={{ width: `${(Math.abs(result.advantage ?? 0) / maxAdvantage) * 100}%` }} /></i><strong>{result.advantage === null ? "–" : `${result.advantage >= 0 ? "M" : "K"} ${pctTxt(Math.abs(result.advantage))}`}</strong></div>)}</div></div></div>

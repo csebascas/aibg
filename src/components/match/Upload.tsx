@@ -4,9 +4,9 @@ import { CodeLine } from "./shared";
 
 // The file is read with FileReader in this tab and handed to runPipeline. It is never fetched, posted or stored.
 
-export function Upload({ index, indexState, busy, fileName, onFile }: {
+export function Upload({ index, indexState, busy, fileName, onFile, onRerun }: {
   index: MatchIndex | null; indexState: "loading" | "missing" | "error" | "ready"; busy: boolean; fileName: string | null;
-  onFile: (name: string, text: string) => void;
+  onFile: (name: string, text: string) => void; onRerun: () => void;
 }) {
   const ref = useRef<HTMLInputElement>(null);
   return (
@@ -29,7 +29,10 @@ export function Upload({ index, indexState, busy, fileName, onFile }: {
             e.target.value = "";
           }} />
         <div><b>{fileName ? "Run another file" : "Choose an estimate file"}</b><small>CSV or TSV · raw M Science export</small></div>
-        <button className="btn primary" disabled={busy || indexState !== "ready"} onClick={() => ref.current?.click()}>{busy ? "Reading file…" : fileName ? "Choose another" : "Choose file"}</button>
+        <div className="mt-dropzone-actions">
+          {fileName && <button className="btn" disabled={busy || indexState !== "ready"} onClick={onRerun}>Re-run with latest data</button>}
+          <button className="btn primary" disabled={busy || indexState !== "ready"} onClick={() => ref.current?.click()}>{busy ? "Reading file…" : fileName ? "Choose another" : "Choose file"}</button>
+        </div>
       </div>
       <div className="mt-intake-steps"><span>CSV or TSV only</span><span>Raw M Science export</span><span>Nothing leaves this machine</span></div>
     </section>

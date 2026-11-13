@@ -10,6 +10,10 @@ export type Tier = "T1" | "T2";
 export interface MsRow {
   line: number; matchKey: string /*normalized*/; keyDisplay: string; parts: KeyParts;
   periodEnd: string /*YYYY-MM-DD*/; estimateType: "END_OF_QUARTER";
+  /** False for raw M Science exports whose END_DATE is the publication date, not a fiscal period end. */
+  periodEndTrusted?: boolean;
+  /** False when the source supplied only a date or incomplete time. */
+  sourceTimeReliable?: boolean;
   estimateTs: number | null /*unix s UTC; null when date-only*/; estimateDate: string /*YYYY-MM-DD, ET calendar date*/; dateOnly: boolean;
   M: number; C: number | null; A: number | null; // BASE units (parseUnit scale applied)
   unit: string; unitKind: "currency" | "count" | "percent" | "unknown"; tier: Tier;
@@ -117,12 +121,9 @@ function rawMscienceToCanonicalCsv(text: string): string | null {
     if (parseEstimateTs(lastModified)) return lastModified;
     const date = toIsoDate(startDate);
     if (!date) return lastModified;
-    // Excel sometimes exports a time-only LAST_MODIFIED cell as mm:ss.d or
-    // hh:mm:ss.d. The row's START_DATE supplies the otherwise omitted date.
-    let m = lastModified.trim().match(/^(\d{1,2}):(\d{2})(?:\.(\d+))?$/);
-    if (m) return `${date} 00:${m[1].padStart(2, "0")}:${m[2]}`;
-    m = lastModified.trim().match(/^(\d{1,2}):(\d{2}):(\d{2})(?:\.\d+)?$/);
-    if (m) return `${date} ${m[1].padStart(2, "0")}:${m[2]}:${m[3]}`;
+    // A time-only cell has no hour or timezone. Do not fabricate midnight and
+    // label it an exact publication time; use the conservative date-only rule.
+    if (/^(\d{1,2}):(\d{2})(?::\d{2})?(?:\.\d+)?$/.test(lastModified.trim())) return date;
     return lastModified;
   };
   type SourceRow = { value: string; periodEnd: string; modified: string; unit: string; ticker: string; metric: string; year: string; quarter: string; entityName: string; kind: "estimate" | "consensus" | "reported" | "other" };
@@ -165,7 +166,13 @@ const canonTicker = (t: string) => { const u = t.trim().toUpperCase(); return TI
 
 export function ingestMScienceCsv(text: string, audit: AuditLog): IngestResult {
   const canonical = rawMscienceToCanonicalCsv(text);
-  if (canonical !== null) return ingestMScienceCsv(canonical, audit);
+  if (canonical !== null) {
+    const imported = ingestMScienceCsv(canonical, audit);
+    // The raw export's START_DATE/END_DATE identify publication/value dates;
+    // they are not a reliable fiscal quarter end. Retain them for display but
+    // prevent selection from applying a calendar/fiscal sanity gate to them.
+    return { ...imported, clean: imported.clean.map((row) => ({ ...row, periodEndTrusted: false, sourceTimeReliable: false })) };
+  }
   const rejected: IngestResult["rejected"] = [];
   const dropped: IngestResult["dropped"] = [];
   const { headers: rawHeaders, rows } = parseCsv(text);
@@ -256,7 +263,10 @@ export function ingestMScienceCsv(text: string, audit: AuditLog): IngestResult {
     const num = (k: number, column: string): number | null | "bad" => { const x = parseNum(get(k)); if (x === undefined) { reject(column, "bad_number", `${column} is not a number.`); return "bad"; } return x; };
     const mRaw = num(idx.m, "mscience_estimate"); if (mRaw === "bad") return;
     if (mRaw === null) return reject("mscience_estimate", "m_required", "mscience_estimate is required.");
-    if (mRaw <= 0) return reject("mscience_estimate", "m_not_positive", "mscience_estimate must be greater than 0.");
+    // A forecast can legitimately be zero or negative: percentage growth,
+    // net additions and comparable sales are common examples. parseNum already
+    // rejects non-finite input; selection later checks that the value is in a
+    // plausible range for the matched Kalshi ladder.
     const cRaw = idx.c >= 0 ? num(idx.c, "consensus") : null; if (cRaw === "bad") return;
     const aRaw = idx.a >= 0 ? num(idx.a, "reported") : null; if (aRaw === "bad") return;
 
@@ -274,6 +284,7 @@ export function ingestMScienceCsv(text: string, audit: AuditLog): IngestResult {
 
     parsed.push({
       line, matchKey, keyDisplay: rawKey.trim(), parts, periodEnd, estimateType: "END_OF_QUARTER",
+      periodEndTrusted: true, sourceTimeReliable: true,
       estimateTs: when.ts, estimateDate: when.date, dateOnly: when.dateOnly,
       M: mRaw * scale, C: cRaw === null ? null : cRaw * scale, A: aRaw === null ? null : aRaw * scale,
       unit: unit.label, unitKind: kind, tier: tierRaw, companyName: get(idx.company).trim() || undefined,
@@ -283,7 +294,7 @@ export function ingestMScienceCsv(text: string, audit: AuditLog): IngestResult {
   // Several MScience updates for the same contract-quarter are intentional: each is a separate
   // contemporaneous M-vs-K comparison. Only repeated snapshots (same key AND same as-of time)
   // are duplicates; retain the latest CSV line for that snapshot.
-  const snapshotId = (r: MsRow) => `${r.matchKey}\u0000${r.estimateTs ?? `date:${r.estimateDate}`}`;
+  const snapshotId = (r: MsRow) => `${r.matchKey}\u0000${r.estimateTs ?? `date:${r.estimateDate}`}${r.sourceTimeReliable === false ? `\u0000line:${r.line}` : ""}`;
   const groups = new Map<string, MsRow[]>();
   for (const r of parsed) { const id = snapshotId(r), g = groups.get(id); if (g) g.push(r); else groups.set(id, [r]); }
 

@@ -67,12 +67,18 @@
 .mt-intake p { margin: 0; max-width: 720px; }
 .mt-dropzone { display: flex; align-items: center; justify-content: space-between; gap: 12px; padding: 15px; border: 1px dashed var(--ink-2); border-radius: 9px; background: var(--surface-2); }
 .mt-dropzone > div { display: grid; gap: 3px; }
+.mt-dropzone > .mt-dropzone-actions { display: flex; align-items: center; gap: 8px; }
 .mt-dropzone small { color: var(--muted); }
 .mt-intake-steps { display: flex; flex-wrap: wrap; gap: 16px; color: var(--ink-2); font-size: 12.5px; }
 .mt-intake-steps span { display: inline-flex; align-items: center; gap: 6px; }
 .mt-intake-steps b { display: inline-grid; place-items: center; width: 17px; height: 17px; border-radius: 50%; background: var(--ink); color: var(--surface); font-size: 10px; }
 .mt-intake-more { color: var(--ink-2); font-size: 12.5px; }
 .mt-intake-more summary { cursor: pointer; }
+.mt-baseline { display: flex; flex-wrap: wrap; align-items: center; gap: 10px 24px; padding: 12px 15px; border: 1px solid color-mix(in srgb, var(--good) 42%, var(--border)); border-radius: 10px; background: color-mix(in srgb, var(--good) 7%, var(--surface)); }
+.mt-baseline > div:first-child { display: grid; gap: 2px; }.mt-baseline > div:first-child b { color: var(--good-ink); font-size: 13px; }.mt-baseline > div:first-child span { color: var(--ink); font-size: 13px; }
+.mt-baseline-stats { display: flex; gap: 16px; margin-left: auto; color: var(--ink-2); font-size: 12px; }.mt-baseline-stats span { white-space: nowrap; }.mt-baseline-stats b { color: var(--ink); font-size: 16px; font-variant-numeric: tabular-nums; }
+.mt-baseline small { width: 100%; color: var(--ink-2); font-size: 11.5px; }.mt-score-context { margin: -5px 2px 0; color: var(--muted) !important; font-size: 12px; }
+.mt-source-reconciliation { border-color: var(--border); background: var(--surface); }.mt-source-reconciliation > div:first-child b { color: var(--ink); }
 .mt-aud { font-size: 12.5px; }
 .mt-aud li { margin: 0 0 4px; }
 .mt-aud .rule { font-family: ui-monospace, monospace; color: var(--ink-2); }
@@ -139,6 +145,7 @@
 @media (prefers-reduced-motion: reduce) { .mt-quarter-detail, .mt-accuracy, .mt-q-m, .mt-q-k, .mt-q-point { animation: none; } }
 @media (max-width: 980px) { .mt-workspace { grid-template-columns: 1fr; } }
 @media (max-width: 680px) { .mt-workbench-head, .mt-workbench-tools, .mt-runbar, .mt-dropzone { display: grid; } .mt-workbench-count { text-align: left; } .mt-runbar-stats { justify-content: space-between; } .mt-runbar-stats span { text-align: left; } .mt-coverage-review { width: 100%; margin-left: 0; } }
+@media (max-width: 680px) { .mt-baseline-stats { width: 100%; margin-left: 0; } }
 @media (max-width: 680px) { .mt-timeline button { grid-template-columns: 1fr 1fr; } .mt-timeline button strong { grid-column: 1 / -1; } }
 @media (max-width: 680px) { .mt-forecast-cards { grid-template-columns: 1fr; } .mt-timeline-labels { display: none; } }
 @media (max-width: 780px) { .mt-accuracy-kpis, .mt-overview-graphs { grid-template-columns: 1fr 1fr; } .mt-overview-graphs > div:last-child { grid-column: 1 / -1; } }

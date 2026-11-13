@@ -9,7 +9,7 @@ import type { MsRow } from "./ingest";
 import { type IndexRow, type MatchIndex, groupByKey } from "./matchIndex";
 import { AUTO_MARGIN, AUTO_SCORE, REVIEW_SCORE, metricSimilarity } from "./similar";
 
-export interface Matched { row: MsRow; event: IndexRow; /** null while an active Kalshi event has not settled. */ daysAfterPeriodEnd: number | null; via: "exact_key" | "auto_exact_key" | "auto_similar_key" }
+export interface Matched { row: MsRow; event: IndexRow; /** Days from the metric period end to the company report, falling back to settlement when necessary. */ daysAfterPeriodEnd: number | null; via: "exact_key" | "auto_exact_key" | "auto_similar_key" }
 export interface Blocked { row: MsRow; rule: string; reason: string }
 /** similarity: events were found by similar wording (best first), not an exact phrase; scores line up with events. */
 export interface ReviewCandidate { row: MsRow; events: IndexRow[]; similarity?: number[] }
@@ -52,19 +52,26 @@ export function selectContracts(rows: MsRow[], index: MatchIndex, audit: AuditLo
     audit.log({ stage: "select", matchKey: row.matchKey, eventTicker, action: "BLOCKED", rule, inputs, result, reason });
   };
   const accept = (row: MsRow, ev: IndexRow, rule: Matched["via"], extra: Record<string, unknown> = {}) => {
-    // Fiscal-quarter window: settlement 0..75 days after period_end_date. Catches fiscal-vs-calendar labelling mistakes.
+    // Fiscal-quarter window: use the company report timestamp when present.
+    // Kalshi can settle materially later, so settlement is only a fallback.
+    // This still catches fiscal-vs-calendar labelling mistakes without
+    // rejecting a valid report solely because Kalshi processed it late.
     const [minD, maxD] = thresholds.fiscalWindowDays;
-    const days = ev.settlementTs === null ? null : (ev.settlementTs * 1000 - periodEndMs(row.periodEnd)) / dayMs;
-    if (days !== null && (days < minD || days > maxD)) {
-      block(row, "fiscal_window", `Settlement ${Math.round(days)} days after period end (allowed ${minD} to ${maxD}); likely a calendar/fiscal mismatch.`,
-        { period_end_date: row.periodEnd, settlement_ts: ev.settlementTs }, { days_after_period_end: Math.round(days), max_allowed: maxD }, ev.eventTicker);
+    const fiscalAnchor = ev.reportTs ?? ev.settlementTs;
+    const days = fiscalAnchor === null ? null : (fiscalAnchor * 1000 - periodEndMs(row.periodEnd)) / dayMs;
+    if (row.periodEndTrusted !== false && days !== null && (days < minD || days > maxD)) {
+      block(row, "fiscal_window", `Report/settlement ${Math.round(days)} days after period end (allowed ${minD} to ${maxD}); likely a calendar/fiscal mismatch.`,
+        { period_end_date: row.periodEnd, fiscal_anchor_ts: fiscalAnchor, anchor: ev.reportTs === null ? "settlement" : "report" }, { days_after_period_end: Math.round(days), max_allowed: maxD }, ev.eventTicker);
       return;
     }
-    // Kalshi leaves a market open for about a day after the company reports (DoorDash: released 4:05pm ET, market closed the next afternoon),
-    // so an estimate made in the last 2 days before the close may have been made after the answer was public. Those are not forecasts.
-    if (ev.closeTs !== null && asOfFor(row) >= ev.closeTs - NEAR_CLOSE_HOURS * 3600) {
-      block(row, "near_close", `The estimate was made within ${NEAR_CLOSE_HOURS} hours of Kalshi's market closing (or after it); the company may already have reported, so it is not treated as a forecast.`,
-        { estimate_as_of: asOfFor(row), market_close_ts: ev.closeTs }, { hours_before_close: Math.round((ev.closeTs - asOfFor(row)) / 3600) }, ev.eventTicker);
+    // Kalshi can remain open after a company reports. Preserve the 48-hour
+    // buffer only when the source supplied an actual clock time. A date-only
+    // raw export is already compared at the preceding market close; applying
+    // another arbitrary two-day exclusion would discard valid date-level data.
+    const closeBufferHours = row.dateOnly || row.sourceTimeReliable === false ? 0 : NEAR_CLOSE_HOURS;
+    if (ev.closeTs !== null && asOfFor(row) >= ev.closeTs - closeBufferHours * 3600) {
+      block(row, "near_close", `The estimate was made within ${closeBufferHours} hours of Kalshi's market closing (or after it); the company may already have reported, so it is not treated as a forecast.`,
+        { estimate_as_of: asOfFor(row), market_close_ts: ev.closeTs }, { hours_before_close: Math.round((ev.closeTs - asOfFor(row)) / 3600), close_buffer_hours: closeBufferHours }, ev.eventTicker);
       return;
     }
     if (!bracketsLadder(ev.strikes, row.M, row.C)) {

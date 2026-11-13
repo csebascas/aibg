@@ -50,8 +50,8 @@ const bad = (o: Partial<Record<string, string>>, col: string, secret?: string) =
 bad({ key: "" }, "match_key");
 bad({ key: "not a key" }, "match_key", "not a key");
 bad({ ts: "yesterdayish" }, "estimate_ts", "yesterdayish");
-bad({ m: "0" }, "mscience_estimate");
-bad({ m: "-3" }, "mscience_estimate");
+ok(run(row({ unit: "%", m: "0" })).r.clean[0]?.M === 0, "zero percent forecast accepted");
+ok(run(row({ unit: "%", m: "-3" })).r.clean[0]?.M === -3, "negative percent forecast accepted");
 bad({ m: "" }, "mscience_estimate");
 bad({ m: "12abc" }, "mscience_estimate", "12abc");
 bad({ c: "oops" }, "consensus", "oops");
@@ -94,19 +94,19 @@ bad({ type: "MID_QUARTER" }, "estimate_type");
   const { r } = run(raw, h);
   ok(r.clean.length === 1 && r.rejected.length === 0, "raw MScience rows are pivoted into one analysis row");
   const x = r.clean[0];
-  ok(x.keyDisplay === KEY && x.periodEnd === "2026-09-30", "raw fields build the expected key and period end");
+  ok(x.keyDisplay === KEY && x.periodEnd === "2026-09-30" && x.periodEndTrusted === false && x.sourceTimeReliable === false, "raw fields build the expected key while marking export dates untrusted as fiscal period ends");
   ok(x.companyName === "Example Widgets Inc", "company name remains browser-local for public-series discovery");
   ok(x.M === 9.5e9 && x.C === 9.4e9 && x.A === 9.7e9, "estimate consensus and reported values are mapped by metric type");
 }
 
-// Some exports format LAST_MODIFIED as a time only. Combine it with START_DATE
-// rather than rejecting a valid raw row for lacking a repeated date.
+// Some exports format LAST_MODIFIED as a time only. It is not a full timestamp,
+// so retain the source date but use the conservative date-only as-of rule.
 {
   const h = "METRIC_VALUE,START_DATE,END_DATE,LAST_MODIFIED,AF_METRIC_UNIT,AF_YEAR_NUM,AF_QUARTER_NUM,TICKER_SYMBOL,METRIC_NAME,METRIC_TYPE";
   const raw = "9.5,8/6/25,2025-09-30,33:35.0,USD (B),2025,3,ZZZZ,Total Widgets,Estimate";
   const { r } = run(raw, h);
   ok(r.clean.length === 1 && r.rejected.length === 0, "time-only last modified is accepted using start date");
-  ok(r.clean[0].estimateDate === "2025-08-06" && r.clean[0].estimateTs !== null, "time-only last modified receives its source date");
+  ok(r.clean[0].estimateDate === "2025-08-06" && r.clean[0].estimateTs === null && r.clean[0].dateOnly, "time-only last modified becomes a date-only observation");
 }
 
 // Missing required column.

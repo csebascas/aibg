@@ -35,15 +35,24 @@ def main():
     parser.add_argument("--samples", type=int, default=12)
     args = parser.parse_args()
     index = json.loads(INDEX.read_text())["rows"]
+    approved = {(ticker(row["ticker"]), (row.get("metric") or "").strip().lower(), row["fiscalYear"], row["fiscalQuarter"]) for row in index if row["labelStatus"] == "APPROVED" and row.get("matchKey")}
     keys = set()
+    estimate_rows = approved_estimate_rows = 0
+    approved_snapshots = set()
     with args.csv.open(newline="") as source:
         for row in csv.DictReader(source):
             if "estimate" not in (row.get("METRIC_TYPE") or "").lower():
                 continue
+            estimate_rows += 1
             symbol, year, quarter = ticker(row.get("TICKER_SYMBOL") or ""), row.get("AF_YEAR_NUM") or "", (row.get("AF_QUARTER_NUM") or "").replace("Q", "")
             if re.fullmatch(r"[A-Z][A-Z0-9.-]*", symbol) and re.fullmatch(r"\d{4}", year) and quarter in "1234":
-                keys.add((symbol, (row.get("METRIC_NAME") or "").strip(), int(year), int(quarter)))
-    approved = {(ticker(row["ticker"]), (row.get("metric") or "").strip().lower(), row["fiscalYear"], row["fiscalQuarter"]) for row in index if row["labelStatus"] == "APPROVED" and row.get("matchKey")}
+                key = (symbol, (row.get("METRIC_NAME") or "").strip(), int(year), int(quarter))
+                keys.add(key)
+                if (symbol, key[1].lower(), key[2], key[3]) in approved:
+                    approved_estimate_rows += 1
+                    # The app treats several export rows with the same contract
+                    # and publication time as one forecast snapshot.
+                    approved_snapshots.add((symbol, key[1].lower(), key[2], key[3], (row.get("LAST_MODIFIED") or "").strip()))
     counts, samples = collections.Counter(), collections.defaultdict(list)
     for symbol, metric, year, quarter in sorted(keys):
         pool = [row for row in index if ticker(row["ticker"]) == symbol and row["fiscalYear"] == year and row["fiscalQuarter"] == quarter and row.get("kalshiMetricPhrase")]
@@ -62,7 +71,9 @@ def main():
         if category != "approved_exact" and len(samples[category]) < args.samples:
             best = ranked[0] if ranked else None
             samples[category].append({"ticker": symbol, "metric": metric, "period": f"{year}Q{quarter}", "event": best[1]["eventTicker"] if best else None, "phrase": best[1]["kalshiMetricPhrase"] if best else None, "score": round(best[0][0], 2) if best else None, "meaningConflict": best[0][1] if best else None})
-    print(json.dumps({"uniqueEstimateKeys": len(keys), "categories": counts, "samples": samples}, indent=2))
+    print(json.dumps({"estimateRows": estimate_rows, "approvedExactEstimateRows": approved_estimate_rows,
+                      "approvedExactPublicationSnapshots": len(approved_snapshots),
+                      "uniqueEstimateKeys": len(keys), "categories": counts, "samples": samples}, indent=2))
 
 
 if __name__ == "__main__":

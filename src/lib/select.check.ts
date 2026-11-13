@@ -52,6 +52,13 @@ const rule = (k: string) => a.forKey(k).map((x) => `${x.action}:${x.rule}`);
 ok(rule("AAL|Passenger Load Factor Total|2026|Q3")[0] === "REJECTED:no_contract", "near-miss = no contract (no fuzzy match)");
 ok(r.noContract.length === 2, "near-miss and unknown ticker are noContract");
 ok(rule("NVDA|Revenue|2026|Q3")[0] === "BLOCKED:fiscal_window", "fiscal window failure blocked");
+// The raw M Science export's END_DATE is its publication date, not the fiscal
+// period end. It must not be used to reject an otherwise reviewed exact key.
+const rawPeriod = { ...row("NVDA", "Revenue", "2026-10-31", 105), line: 98, periodEndTrusted: false };
+ok(selectContracts([rawPeriod], index, new AuditLog("t")).matched.length === 1, "untrusted raw-export period date bypasses the fiscal-window gate");
+// The company report date—not a delayed market settlement—is the fiscal-period anchor.
+const delayedSettlement = parseMatchIndex({ version: "v", builtAt: "x", rows: [{ ...ev("E-DELAY", "DELAY", "Revenue", "2027-03-05", [80, 90]), reportTs: day("2026-10-20") }] });
+ok(selectContracts([{ ...row("DELAY", "Revenue", "2026-09-30", 85), line: 99 }], delayedSettlement, new AuditLog("t")).matched.length === 1, "report timestamp takes precedence over delayed settlement for fiscal-window validation");
 ok(rule("TSLA|Deliveries|2026|Q3")[0] === "BLOCKED:one_to_one", "duplicate approved events blocked, none picked");
 ok(rule("HOOD|Gold Subscribers|2026|Q3")[0] === "FLAGGED:pending_review" && r.pendingReview.some((x) => x.parts.ticker === "HOOD"), "PROPOSED never joins");
 ok(rule("AUTO|Total Deliveries|2026|Q3")[0] === "ACCEPTED:auto_exact_key" && r.matched.some((x) => x.event.eventTicker === "E-AUTO"), "unique exact unlabelled Kalshi phrase auto-matches");
@@ -89,6 +96,8 @@ const early = { ...row("LATE", "Orders", "2026-09-30", 85), line: 3, estimateTs:
 const near = { ...row("LATE", "Orders", "2026-09-30", 85), line: 4, estimateTs: day("2026-10-14"), dateOnly: false }; // ~1 day before the close
 const rC = selectContracts([late, early, near], idxC, new AuditLog("t"));
 ok(rC.matched.length === 1 && rC.matched[0]!.row.line === 3 && rC.blocked.length === 2 && rC.blocked.every((b) => b.rule === "near_close"), "estimates after or within 2 days of the market close are blocked, an earlier one matches");
+const dateOnlyNear = { ...row("LATE", "Orders", "2026-09-30", 85), line: 5, estimateTs: null, estimateDate: "2026-10-14", dateOnly: true, sourceTimeReliable: false };
+ok(selectContracts([dateOnlyNear], idxC, new AuditLog("t")).matched.length === 1, "date-only source rows use the prior close and are not rejected by an invented 48-hour buffer");
 const rowsS = [
   row("AAL", "Passenger Load Factor", "2026-09-30", 83),   // filler word only -> auto
   row("CMG", "Comparable restaurant sales", "2026-09-30", 83), // Kalshi adds "increase": 0.75 -> review
