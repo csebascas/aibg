@@ -70,7 +70,7 @@ export function Results({ res, split, onSplit, onTrace, onDrill, traceKey, metho
         <span className="muted">{n} {n === 1 ? "contract" : "contracts"} · {tests.updates.length} estimate updates</span>
       </div>
       <div className="mt-outlier-controls">
-        <span>Click a dot or use a row&rsquo;s <b>Exclude</b> control to test the result without that contract.</span>
+        <span><b>Filter this analysis:</b> click a contract dot or use a row&rsquo;s <b>Exclude</b> control. Timeline clicks only inspect a publication; they do not remove it.</span>
         {extreme.length > 0 && <button className="btn" onClick={excludeSuggested} disabled={extreme.every((r) => excludedKeys.has(r.matchKey))}>Exclude {extreme.length} far-out {extreme.length === 1 ? "contract" : "contracts"}</button>}
         {excludedKeys.size > 0 && <><span className="mt-chip warn">{excludedKeys.size} excluded</span><button className="btn" onClick={onRestoreAll}>Restore all</button></>}
       </div>
