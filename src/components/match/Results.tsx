@@ -58,8 +58,8 @@ export function Results({ res, split, onSplit, onTrace, onDrill, traceKey, metho
 
   return (
     <div className="card card-pad mt-sec" id="mt-results">
-      <h3>3. Which forecast was more accurate?</h3>
-      <p>Each dot is one reported outcome. The model compares the two forecasts on that exact same outcome.</p>
+      <h3>Overall accuracy</h3>
+      <p>One observation per contract-quarter: all M Science revisions for that quarter are averaged before comparing with Kalshi.</p>
       <div className="mt-row" role="group" aria-label="Split rows">
         <span className="muted">Market forecast:</span>
         <span className="seg">{METHODS.map((m) => <button key={m.id} aria-pressed={method === m.id} onClick={() => onMethod(m.id)}>{m.label}</button>)}</span>
@@ -70,6 +70,8 @@ export function Results({ res, split, onSplit, onTrace, onDrill, traceKey, metho
       {n < HINT_BELOW && <p className="mt-warn" style={{ marginTop: 8 }}><b>Only {n} reports: a hint, not a result.</b> Below {HINT_BELOW} the answers can flip with one more row.</p>}
       <p className="muted" style={{ marginTop: 6 }}>{method === "median" ? "50% threshold uses the point where the cleaned Kalshi ladder crosses 50%." : "Distribution mean uses the mean of Kalshi’s reconstructed probability curve."}</p>
       {tests.excluded.length > 0 && <p className="muted" style={{ marginTop: 6 }}>{tests.excluded.length} {tests.excluded.length === 1 ? "row" : "rows"} could not be compared (for example a reported number of 0). They are listed in the audit log.</p>}
+
+      {g && n > 0 && <OverallAnswer rows={rows} g={g} />}
 
       <LeadTimeTable groups={leadTime} />
 
@@ -146,6 +148,14 @@ export function Results({ res, split, onSplit, onTrace, onDrill, traceKey, metho
       )}
     </div>
   );
+}
+
+function OverallAnswer({ rows, g }: { rows: Resid[]; g: GroupResult }) {
+  const mWins = rows.filter((r) => r.mMinusK < 0).length;
+  const mRate = rows.length ? mWins / rows.length : 0;
+  const mean = g.m.paired.meanD;
+  const label = mean === null ? "Not enough data for an average-error estimate" : mean > 0 ? `M Science had ${pctTxt(mean)} lower error on average` : mean < 0 ? `Kalshi had ${pctTxt(-mean)} lower error on average` : "M Science and Kalshi had the same average error";
+  return <section className="mt-overall-answer"><h4>{label}</h4><div><b>{Math.round(mRate * 100)}%</b><span>M Science was closer on {mWins} of {rows.length} contract-quarters</span></div><p>Each contract-quarter counts once, so frequently revised contracts do not dominate this result.</p></section>;
 }
 
 /** Exploratory report-relative view; primary all-up statistics above remain the headline. */

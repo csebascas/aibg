@@ -18,15 +18,15 @@ export default function App() {
           <div className="brand">
             <div>
               <h1>Match &amp; Test</h1>
-              <div className="sub">Compare MScience estimates with Kalshi - all processing stays on this machine</div>
+              <div className="sub">Compare M Science estimates with Kalshi - all processing stays on this machine</div>
             </div>
           </div>
         </div>
       </header>
       <main className="shell">
         <div className="page-head">
-          <h2>Match MScience rows to Kalshi and test them</h2>
-          <p>Upload a file, review its Kalshi matches, then compare relative miss or directional accuracy. Nothing is uploaded or stored.</p>
+          <h2>M Science vs. Kalshi</h2>
+          <p>Inspect each forecast against the market at that moment. Nothing is uploaded or stored.</p>
         </div>
         <MatchPage />
       </main>

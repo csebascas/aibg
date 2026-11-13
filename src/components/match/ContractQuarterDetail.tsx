@@ -1,0 +1,38 @@
+import { useEffect, useMemo, useState } from "react";
+import type { PipelineResult, PipelineRow } from "../../lib/pipeline";
+import { asOfFor } from "../../lib/prices";
+import type { KMethod } from "./Results";
+import { compact, pctTxt, utc } from "./shared";
+
+type Moment = { row: PipelineRow; at: number; M: number; K: number; A: number; delta: number };
+
+function momentsFor(res: PipelineResult, contractKey: string, method: KMethod): Moment[] {
+  return res.rows.flatMap((row) => {
+    if (row.key !== contractKey || row.status !== "scored" || !row.row || !row.k || !row.input || row.input.A === null) return [];
+    const K = method === "median" ? row.k.KMedianInterp : row.input.K;
+    if (K === null) return [];
+    const A = Math.abs(row.input.A);
+    return [{ row, at: asOfFor(row.row), M: row.input.M, K, A: row.input.A, delta: Math.abs(row.input.M - row.input.A) / A - Math.abs(K - row.input.A) / A }];
+  }).sort((a, b) => a.at - b.at);
+}
+
+export function ContractQuarterDetail({ res, contractKey, method, onTrace }: { res: PipelineResult; contractKey: string; method: KMethod; onTrace: (key: string) => void }) {
+  const moments = useMemo(() => momentsFor(res, contractKey, method), [res, contractKey, method]);
+  const [activeLine, setActiveLine] = useState<number | null>(null);
+  useEffect(() => setActiveLine(moments.at(-1)?.row.row?.line ?? null), [contractKey, moments]);
+  const active = moments.find((m) => m.row.row?.line === activeLine) ?? moments.at(-1) ?? null;
+  if (!active) return <aside className="mt-inspector-empty"><h3>No scored estimates</h3><p>This contract-quarter has no reported comparison yet.</p></aside>;
+  const errors = moments.map((m) => ({ m: Math.abs(m.M - m.A) / Math.abs(m.A), k: Math.abs(m.K - m.A) / Math.abs(m.A) }));
+  const maxError = Math.max(.005, ...errors.flatMap((e) => [e.m, e.k]));
+  const x = (i: number) => 38 + (moments.length === 1 ? 245 : (i * 490) / (moments.length - 1));
+  const y = (error: number) => 142 - (error / maxError) * 104;
+  const line = (field: "m" | "k") => errors.map((e, i) => `${i ? "L" : "M"}${x(i)},${y(e[field])}`).join(" ");
+  const pick = (m: Moment) => { setActiveLine(m.row.row!.line); onTrace(m.row.keyDisplay); };
+  return <section className="mt-quarter-detail" aria-live="polite">
+    <header><h3>{active.row.keyDisplay}</h3><p>{moments.length} M Science {moments.length === 1 ? "estimate" : "estimates"} · Kalshi sampled at each exact publication time</p></header>
+    <div className="mt-forecast-cards" aria-label="Selected forecast comparison"><div><span>M Science estimate</span><b>{compact(active.M)}</b></div><div><span>Kalshi market estimate</span><b>{compact(active.K)}</b><small>at {utc(active.at).replace(" UTC", "")}</small></div><div><span>Actual reported</span><b>{compact(active.A)}</b></div></div>
+    <div className="mt-quarter-chart"><div className="mt-chart-title"><b>Distance from actual</b><span>Lower is closer</span></div><svg viewBox="0 0 570 180" role="img" aria-label="M Science and Kalshi percentage error at each publication time; lower values are closer to actual"><line x1="38" x2="528" y1={y(0)} y2={y(0)} className="mt-q-actual" /><text x="8" y={y(maxError) + 4}>{pctTxt(maxError)}</text><text x="15" y={y(0) + 4}>0%</text><path d={line("k")} className="mt-q-k" /><path d={line("m")} className="mt-q-m" />{moments.map((m, i) => <g key={m.row.row!.line} onClick={() => pick(m)} className="mt-q-point"><circle cx={x(i)} cy={y(errors[i].k)} r="4" className="mt-q-k-fill" /><rect x={x(i) - 4} y={y(errors[i].m) - 4} width="8" height="8" className="mt-q-m-fill" /><text x={x(i)} y="171" textAnchor="middle">{new Date(m.at * 1000).toLocaleDateString(undefined, { month: "short", day: "numeric" })}</text></g>)}</svg><div className="mt-quarter-legend"><span><i className="mt-q-m-fill" />M Science error</span><span><i className="mt-q-k-fill" />Kalshi error at publish</span><span><i className="mt-q-actual-swatch" />Actual = 0% error</span></div></div>
+    <div className="mt-timeline-labels"><span>Published</span><span>M Science</span><span>Kalshi then</span><span>Actual</span><span>Result</span></div><div className="mt-timeline" role="list" aria-label="Estimate timeline">{moments.map((m) => <button key={m.row.row!.line} role="listitem" className={m.row.row!.line === activeLine ? "active" : ""} onClick={() => pick(m)}><time>{utc(m.at).replace(" UTC", "")}</time><b>{compact(m.M)}</b><span><b>{compact(m.K)}</b></span><span><b>{compact(m.A)}</b></span><strong>{m.delta < 0 ? `M Science closer · ${pctTxt(Math.abs(m.delta))}` : m.delta > 0 ? `Kalshi closer · ${pctTxt(m.delta)}` : "Same miss"}</strong></button>)}</div>
+    <div className="mt-selected-moment"><span>Selected estimate</span><b>{utc(active.at)}</b><span>M Science <b>{compact(active.M)}</b> · Kalshi then <b>{compact(active.K)}</b> · actual <b>{compact(active.A)}</b></span></div>
+  </section>;
+}

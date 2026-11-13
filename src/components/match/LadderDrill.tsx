@@ -13,7 +13,7 @@ import type { KMethod } from "./Results";
 
 const H = 320, PAD = { l: 46, r: 18, t: 14, b: 34 };
 
-export function LadderDrill({ row, res, method, onClose }: { row: PipelineRow; res: PipelineResult; method: KMethod; onClose: () => void }) {
+export function LadderDrill({ row, res, method, onClose, embedded = false }: { row: PipelineRow; res: PipelineResult; method: KMethod; onClose: () => void; embedded?: boolean }) {
   const ref = useRef<HTMLDivElement>(null);
   const w = useWidth(ref);
   const [hov, setHov] = useState<number | null>(null);
@@ -39,10 +39,10 @@ export function LadderDrill({ row, res, method, onClose }: { row: PipelineRow; r
   const hs = h ? snap.find((s) => s.strike === h.strike) : null;
 
   return (
-    <div className="card card-pad mt-sec" id="mt-drill">
+    <div className={`card card-pad${embedded ? " mt-inspector-detail" : " mt-sec"}`} id={embedded ? undefined : "mt-drill"}>
       <div className="mt-row" style={{ justifyContent: "space-between" }}>
-        <h3 style={{ margin: 0 }}>6. The contract behind <code>{row.keyDisplay}</code></h3>
-        <button className="btn" onClick={onClose}>Close</button>
+        <h3 style={{ margin: 0 }}>{embedded ? "Contract detail" : "The contract behind"} <code>{row.keyDisplay}</code></h3>
+        <button className="btn" onClick={onClose}>{embedded ? "Clear" : "Close"}</button>
       </div>
       <p className="muted">Kalshi event <code>{k.eventTicker}</code> · prices read at {utc(k.T)} (the latest price at or before M Science published; nothing later) · selected method: {method === "median" ? "Option A 50% threshold" : "Option B PDF mean"} · fit quality R² {fit.r2 === null ? "–" : fit.r2.toFixed(2)}{k.flags.length ? ` · flags: ${k.flags.join(", ")}` : ""}</p>
       <div className="mt-two">
