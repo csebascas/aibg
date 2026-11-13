@@ -119,6 +119,11 @@
 .mt-kalshi-link { color: var(--ink); text-decoration: none; }
 .mt-kalshi-link:hover { color: var(--client); text-decoration: underline; text-underline-offset: 2px; }
 .mt-kalshi-link:focus-visible { outline: 2px solid var(--client); outline-offset: 2px; border-radius: 2px; }
+.mt-quarter-title-row { display: flex; align-items: start; justify-content: space-between; gap: 12px; }
+.mt-quarter-title-row > div { min-width: 0; }
+.mt-kalshi-button { flex: 0 0 auto; text-decoration: none; }
+.mt-kalshi-button-small { display: inline-block; margin-right: 5px; padding: 2px 5px; font-size: 10px; vertical-align: 1px; }
+.mt-k-method { margin: 10px 0 0 !important; padding: 8px 10px; border-left: 3px solid var(--kalshi); border-radius: 0 6px 6px 0; background: var(--surface-2); color: var(--ink-2) !important; font-size: 12px; }
 .mt-inspector-detail { margin: 0; min-width: 0; }
 .mt-inspector-detail h3 { font-size: 15px; }
 .mt-inspector-empty { min-height: 360px; border: 1px dashed var(--border); border-radius: 12px; display: grid; align-content: center; gap: 5px; padding: 24px; background: var(--surface-2); }
@@ -159,6 +164,7 @@
 @media (max-width: 680px) { .mt-baseline-stats { width: 100%; margin-left: 0; } }
 @media (max-width: 680px) { .mt-timeline button { grid-template-columns: 1fr 1fr; } .mt-timeline button strong { grid-column: 1 / -1; } }
 @media (max-width: 680px) { .mt-forecast-cards { grid-template-columns: 1fr; } .mt-timeline-labels { display: none; } }
+@media (max-width: 560px) { .mt-quarter-title-row { display: grid; } }
 @media (max-width: 780px) { .mt-accuracy-kpis, .mt-overview-graphs { grid-template-columns: 1fr 1fr; } .mt-overview-graphs > div:last-child { grid-column: 1 / -1; } }
 .mt-moment .mt-scroll { max-height: 320px; }
 .mt-how { border: 1px solid var(--border); border-radius: 8px; padding: 8px 12px; background: var(--surface); margin-top: 10px; }
