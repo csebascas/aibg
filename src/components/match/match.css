@@ -124,6 +124,10 @@
 .mt-kalshi-button { flex: 0 0 auto; text-decoration: none; }
 .mt-kalshi-button-small { display: inline-block; margin-right: 5px; padding: 2px 5px; font-size: 10px; vertical-align: 1px; }
 .mt-k-method { margin: 10px 0 0 !important; padding: 8px 10px; border-left: 3px solid var(--kalshi); border-radius: 0 6px 6px 0; background: var(--surface-2); color: var(--ink-2) !important; font-size: 12px; }
+.mt-market-evidence { display: grid; gap: 2px; margin-top: 8px; padding: 8px 10px; border: 1px solid var(--border); border-radius: 7px; background: var(--surface); color: var(--ink-2); font-size: 12px; }
+.mt-market-evidence b { color: var(--ink); }
+.mt-price-evidence { margin-top: 10px; }
+.mt-price-evidence .mt-moment h4 { margin-top: 10px; }
 .mt-inspector-detail { margin: 0; min-width: 0; }
 .mt-inspector-detail h3 { font-size: 15px; }
 .mt-inspector-empty { min-height: 360px; border: 1px dashed var(--border); border-radius: 12px; display: grid; align-content: center; gap: 5px; padding: 24px; background: var(--surface-2); }

@@ -3,10 +3,29 @@ import { kalshiEventUrl } from "../../lib/matchIndex";
 import type { PipelineResult, PipelineRow } from "../../lib/pipeline";
 import { asOfFor } from "../../lib/prices";
 import type { KMethod } from "./Results";
+import { AtThatMoment } from "./AtThatMoment";
 import { compact, pctTxt, utc } from "./shared";
 import { PdfChart } from "./PdfChart";
 
 type Moment = { row: PipelineRow; at: number; M: number; K: number; A: number; delta: number };
+
+function MarketEstimateEvidence({ row, method }: { row: PipelineRow; method: KMethod }) {
+  const k = row.k;
+  if (!k) return null;
+  const priced = k.snapshot.strikes.filter((s) => s.p !== null).length;
+  const staleOrEmpty = k.snapshot.strikes.filter((s) => s.stale).length;
+  const fit = k.fit;
+  const crossing = (() => {
+    for (let i = 1; i < fit.rows.length; i++) if (fit.rows[i - 1].clean >= .5 && fit.rows[i].clean <= .5) return [fit.rows[i - 1], fit.rows[i]] as const;
+    return null;
+  })();
+  const p = (v: number) => `${Math.round(v * 100)}%`;
+  return <div className="mt-market-evidence">
+    <b>Kalshi evidence at {utc(k.T)}</b>
+    <span>{priced} of {k.snapshot.strikes.length} strikes had a usable price; {staleOrEmpty} {staleOrEmpty === 1 ? "was" : "were"} stale or empty.</span>
+    {method === "median" && crossing ? <span>The cleaned chance falls from {p(crossing[0].clean)} above {compact(crossing[0].strike)} to {p(crossing[1].clean)} above {compact(crossing[1].strike)}; their 50% crossing is {compact(k.KMedianInterp)}.</span> : <span>{method === "pdf" ? "The displayed market estimate is the mean of the fitted probability curve." : "The 50% crossing is outside the priced strikes, so this estimate cannot be read directly from the ladder."}</span>}
+  </div>;
+}
 
 function momentsFor(res: PipelineResult, contractKey: string, method: KMethod): Moment[] {
   return res.rows.flatMap((row) => {
@@ -35,10 +54,12 @@ export function ContractQuarterDetail({ res, contractKey, method, onTrace }: { r
   return <section className="mt-quarter-detail" aria-live="polite">
     <header><div className="mt-quarter-title-row"><div><h3>{active.row.keyDisplay}</h3><p>{moments.length} M Science {moments.length === 1 ? "estimate" : "estimates"} · {timing}</p></div><a className="btn mt-kalshi-button" href={kalshiEventUrl(active.row.event!.eventTicker)} target="_blank" rel="noreferrer">Open on Kalshi ↗</a></div></header>
     <p className="mt-k-method"><b>How Kalshi becomes a number:</b> it lists several &ldquo;above X?&rdquo; contracts. At this timestamp, the app uses the strike where that probability ladder crosses 50% as Kalshi&rsquo;s middle estimate. It never uses a price from after the M Science publication.</p>
+    <MarketEstimateEvidence row={active.row} method={method} />
     <div className="mt-forecast-cards" aria-label="Selected forecast comparison"><div><span>M Science estimate</span><b>{compact(active.M)}</b></div><div><span>Kalshi market estimate</span><b>{compact(active.K)}</b><small>at {published(active)}</small></div><div><span>Actual reported</span><b>{compact(active.A)}</b></div></div>
     <div className="mt-quarter-chart"><div className="mt-chart-title"><b>Distance from actual</b><span>Lower is closer</span></div><svg viewBox="0 0 570 180" role="img" aria-label="M Science and Kalshi percentage error at each publication time; lower values are closer to actual"><line x1="38" x2="528" y1={y(0)} y2={y(0)} className="mt-q-actual" /><text x="8" y={y(maxError) + 4}>{pctTxt(maxError)}</text><text x="15" y={y(0) + 4}>0%</text><path d={line("k")} className="mt-q-k" /><path d={line("m")} className="mt-q-m" />{moments.map((m, i) => <g key={m.row.row!.line} onClick={() => pick(m)} className="mt-q-point"><circle cx={x(i)} cy={y(errors[i].k)} r="4" className="mt-q-k-fill" /><rect x={x(i) - 4} y={y(errors[i].m) - 4} width="8" height="8" className="mt-q-m-fill" /><text x={x(i)} y="171" textAnchor="middle">{new Date(m.at * 1000).toLocaleDateString(undefined, { month: "short", day: "numeric" })}</text></g>)}</svg><div className="mt-quarter-legend"><span><i className="mt-q-m-fill" />M Science error</span><span><i className="mt-q-k-fill" />Kalshi error at publish</span><span><i className="mt-q-actual-swatch" />Actual = 0% error</span></div></div>
     <div className="mt-timeline-labels"><span>Published</span><span>M Science</span><span>Kalshi then</span><span>Actual</span><span>Result</span></div><div className="mt-timeline" role="list" aria-label="Estimate timeline">{moments.map((m) => <button key={m.row.row!.line} role="listitem" className={m.row.row!.line === activeLine ? "active" : ""} onClick={() => pick(m)}><time>{published(m)}</time><b>{compact(m.M)}</b><span><b>{compact(m.K)}</b></span><span><b>{compact(m.A)}</b></span><strong className={m.delta < 0 ? "win-m" : m.delta > 0 ? "win-k" : ""}>{m.delta < 0 ? `M Science closer · ${pctTxt(Math.abs(m.delta))}` : m.delta > 0 ? `Kalshi closer · ${pctTxt(m.delta)}` : "Same miss"}</strong></button>)}</div>
     <div className="mt-selected-moment"><span>Selected estimate</span><b>{published(active)}</b><span>M Science <b>{compact(active.M)}</b> · Kalshi then <b>{compact(active.K)}</b> · actual <b>{compact(active.A)}</b></span></div>
+    <details className="mt-how mt-price-evidence"><summary><b>View every Kalshi &ldquo;above X?&rdquo; price used at this time</b></summary><AtThatMoment row={active.row} /></details>
     <PdfChart row={active.row} />
   </section>;
 }
