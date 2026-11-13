@@ -111,6 +111,53 @@ export function aggregateContracts(snapshots: Resid[]): Resid[] {
   });
 }
 
+/** Fixed report-relative windows, ordered from earliest to latest for presentation. */
+export interface LeadTimeWindow { label: "90–61" | "60–31" | "30–15" | "14–8" | "7–3"; minDays: number; maxDays: number; }
+export const LEAD_TIME_WINDOWS: readonly LeadTimeWindow[] = [
+  { label: "90–61", minDays: 60, maxDays: 90 },
+  { label: "60–31", minDays: 30, maxDays: 60 },
+  { label: "30–15", minDays: 14, maxDays: 30 },
+  { label: "14–8", minDays: 7, maxDays: 14 },
+  { label: "7–3", minDays: 3, maxDays: 7 },
+];
+
+/** The lower bound is exclusive except for the final 7–3 day window, whose three-day boundary is included. */
+export function leadTimeLabel(daysBeforeReport: number): LeadTimeWindow["label"] | null {
+  if (!Number.isFinite(daysBeforeReport)) return null;
+  for (const w of LEAD_TIME_WINDOWS) {
+    if (daysBeforeReport <= w.maxDays && (daysBeforeReport > w.minDays || (w.minDays === 3 && daysBeforeReport === 3))) return w.label;
+  }
+  return null;
+}
+
+export interface LeadTimeExcluded { noReportTime: number; tooLate: number; tooEarly: number; }
+export interface LeadTimeGroupResult { window: LeadTimeWindow; rows: Resid[]; group: GroupResult; excluded: LeadTimeExcluded; }
+
+/**
+ * Statistical results by when MScience published relative to the report day.
+ * Each contract-quarter contributes once inside a window, even when it has multiple revisions there.
+ */
+export function leadTimeResults(inputs: MkInput[]): LeadTimeGroupResult[] {
+  const { rows: updates } = residuals(inputs);
+  const excluded: LeadTimeExcluded = { noReportTime: 0, tooLate: 0, tooEarly: 0 };
+  const byWindow = new Map<LeadTimeWindow["label"], Resid[]>();
+  for (const w of LEAD_TIME_WINDOWS) byWindow.set(w.label, []);
+  for (const row of updates) {
+    if (row.daysBeforeReport === null) { excluded.noReportTime++; continue; }
+    const label = leadTimeLabel(row.daysBeforeReport);
+    if (label === null) {
+      if (row.daysBeforeReport < 3) excluded.tooLate++;
+      else if (row.daysBeforeReport > 90) excluded.tooEarly++;
+      continue;
+    }
+    byWindow.get(label)!.push(row);
+  }
+  return LEAD_TIME_WINDOWS.map((window) => {
+    const rows = aggregateContracts(byWindow.get(window.label)!);
+    return { window, rows, group: groupResult(window.label, rows, "all", "all"), excluded: { ...excluded } };
+  });
+}
+
 // ── special functions (Student t) ──
 
 /** ln Gamma (Lanczos, g=7). */

@@ -1,6 +1,6 @@
 // Self-check for lib/mkTests.ts. Synthetic numbers only; reference values come from scipy run locally on invented data.
 // Run: npm run check:mktests (esbuild bundles this file and node runs it).
-import { aggregateContracts, type MkInput, directionTest, pairedT, residuals, runMkTests, tCdf, tQuantile, wilcoxon } from "./mkTests";
+import { aggregateContracts, type MkInput, directionTest, leadTimeLabel, leadTimeResults, pairedT, residuals, runMkTests, tCdf, tQuantile, wilcoxon } from "./mkTests";
 
 const ok = (cond: boolean, what: string) => { if (!cond) throw new Error(`FAIL: ${what}`); };
 const near = (a: number | null, b: number, tol: number, what: string) => ok(a !== null && Math.abs(a - b) <= tol, `${what}: got ${a}, want ${b}`);
@@ -125,6 +125,28 @@ const timed = residuals([
 ]).rows;
 near(timed[0].daysBeforeReport, 61.5, 1e-12, "report-relative lead time");
 ok(timed[1].daysBeforeReport === null, "missing report timestamp stays unbucketed");
+
+// Lead-time windows preserve one contract-quarter observation per window, not one per revision.
+{
+  const reportTs = 20_000_000;
+  const snapshots: MkInput[] = [
+    { matchKey: "WINDOWED", tier: "T1", M: 110, C: null, K: 100, sigmaK: 1, A: 100, estimateTs: reportTs - 20 * 86400, reportTs },
+    { matchKey: "WINDOWED", tier: "T1", M: 100, C: null, K: 110, sigmaK: 1, A: 100, estimateTs: reportTs - 16 * 86400, reportTs },
+    { matchKey: "WINDOWED", tier: "T1", M: 105, C: null, K: 100, sigmaK: 1, A: 100, estimateTs: reportTs - 45 * 86400, reportTs },
+    { matchKey: "WINDOWED", tier: "T1", M: 110, C: null, K: 100, sigmaK: 1, A: 100, estimateTs: reportTs - 2.9 * 86400, reportTs },
+    { matchKey: "WINDOWED", tier: "T1", M: 110, C: null, K: 100, sigmaK: 1, A: 100, estimateTs: reportTs - 20 * 86400, reportTs: null },
+  ];
+  const lead = leadTimeResults(snapshots);
+  const mid = lead.find((x) => x.window.label === "30–15")!;
+  const early = lead.find((x) => x.window.label === "60–31")!;
+  ok(mid.rows.length === 1 && early.rows.length === 1, "one contract observation in each populated lead-time window");
+  near(mid.rows[0].mMinusK, 0, 1e-12, "revisions are averaged within the 30–15 day window");
+  near(early.rows[0].mMinusK, 0.05, 1e-12, "60–31 day snapshot is retained independently");
+  ok(lead[0].excluded.tooLate === 1 && lead[0].excluded.noReportTime === 1, "late and undated snapshots are counted outside windows");
+  ok(leadTimeLabel(2.9) === null && leadTimeLabel(3) === "7–3" && leadTimeLabel(61) === "90–61", "lead-time boundaries are inclusive only where specified");
+  const primary = runMkTests(snapshots);
+  ok(primary.rows.length === 1 && primary.updates.length === 5, "primary contract-quarter analysis remains unchanged");
+}
 
 // Three MScience updates on one contract remain three contemporaneous comparisons, then become one N.
 {
