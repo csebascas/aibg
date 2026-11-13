@@ -1,5 +1,6 @@
 import { useEffect, useMemo, useState } from "react";
 import { kalshiEventUrl, type IndexRow } from "../../lib/matchIndex";
+import { openExternal } from "../../lib/openExternal";
 import type { PipelineResult } from "../../lib/pipeline";
 import { idxApprove, idxCandidates, idxReject } from "./idxApi";
 import { compact } from "./shared";
@@ -44,7 +45,7 @@ function Candidate({ ev, metrics, defMetric, name, onDone }: {
       <div className="muted">
         <code>{ev.eventTicker}</code> · FY{ev.fiscalYear ?? "?"} Q{ev.fiscalQuarter ?? "?"} · Kalshi calls it &ldquo;{ev.kalshiMetricPhrase ?? "?"}&rdquo; · {strikeRange(ev.strikes)}
       </div>
-      <a href={kalshiEventUrl(ev.eventTicker)} target="_blank" rel="noreferrer">Open Kalshi event ↗</a>
+      <a href={kalshiEventUrl(ev.eventTicker)} target="_blank" rel="noreferrer" onClick={(e) => { e.preventDefault(); openExternal(kalshiEventUrl(ev.eventTicker)); }}>Open Kalshi event ↗</a>
       <details>
         <summary>Kalshi rules text</summary>
         <pre className="mt-rules">{ev.kalshiRulesText || "(empty)"}</pre>

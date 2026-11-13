@@ -3,5 +3,5 @@
   "identifier": "default",
   "description": "Main desktop window capability",
   "windows": ["main"],
-  "permissions": ["core:default"]
+  "permissions": ["core:default", "opener:default"]
 }

@@ -1,5 +1,6 @@
 import { useEffect, useMemo, useState } from "react";
 import { kalshiEventUrl } from "../../lib/matchIndex";
+import { openExternal } from "../../lib/openExternal";
 import type { PipelineResult, PipelineRow } from "../../lib/pipeline";
 import { asOfFor } from "../../lib/prices";
 import type { KMethod } from "./Results";
@@ -52,7 +53,7 @@ export function ContractQuarterDetail({ res, contractKey, method, onTrace }: { r
   const published = (m: Moment) => m.row.row?.dateOnly ? `${m.row.row.estimateDate} · prior close` : utc(m.at).replace(" UTC", "");
   const timing = moments.some((m) => m.row.row?.dateOnly) ? "Kalshi uses the supplied time where available; date-only rows use the prior market close" : "Kalshi sampled at each exact publication time";
   return <section className="mt-quarter-detail" aria-live="polite">
-    <header><div className="mt-quarter-title-row"><div><h3>{active.row.keyDisplay}</h3><p>{moments.length} M Science {moments.length === 1 ? "estimate" : "estimates"} · {timing}</p></div><a className="btn mt-kalshi-button" href={kalshiEventUrl(active.row.event!.eventTicker)} target="_blank" rel="noreferrer">Open on Kalshi ↗</a></div></header>
+    <header><div className="mt-quarter-title-row"><div><h3>{active.row.keyDisplay}</h3><p>{moments.length} M Science {moments.length === 1 ? "estimate" : "estimates"} · {timing}</p></div><a className="btn mt-kalshi-button" href={kalshiEventUrl(active.row.event!.eventTicker)} target="_blank" rel="noreferrer" onClick={(e) => { e.preventDefault(); openExternal(kalshiEventUrl(active.row.event!.eventTicker)); }}>Open on Kalshi ↗</a></div></header>
     <p className="mt-k-method"><b>How Kalshi becomes a number:</b> it lists several &ldquo;above X?&rdquo; contracts. At this timestamp, the app uses the strike where that probability ladder crosses 50% as Kalshi&rsquo;s middle estimate. It never uses a price from after the M Science publication.</p>
     <MarketEstimateEvidence row={active.row} method={method} />
     <div className="mt-forecast-cards" aria-label="Selected forecast comparison"><div><span>M Science estimate</span><b>{compact(active.M)}</b></div><div><span>Kalshi market estimate</span><b>{compact(active.K)}</b><small>at {published(active)}</small></div><div><span>Actual reported</span><b>{compact(active.A)}</b></div></div>

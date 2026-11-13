@@ -215,6 +215,7 @@ function TimingCheck({ res, includedKeys }: { res: PipelineResult; includedKeys:
 function ErrorDifferenceModel({ s, allRows, excludedKeys, disp, onToggle }: { s: SideTests; allRows: Resid[]; excludedKeys: Set<string>; disp: Map<string, string>; onToggle: (key: string) => void }) {
   const title = "Average contract-level error difference";
   const p = s.paired.p, hid = `em-${title.replace(/\W+/g, "-")}`;
+  const [scale, setScale] = useState(100);
   if (s.paired.tooFew || s.paired.meanD === null || s.paired.ci === null || p === null) {
     return <div className="mt-error-model"><h4>Error-difference model</h4><p>There are not yet enough paired reported values to estimate M Science error − Kalshi error.</p></div>;
   }
@@ -225,6 +226,10 @@ function ErrorDifferenceModel({ s, allRows, excludedKeys, disp, onToggle }: { s:
   const significant = p < 0.05;
   const winner = delta < 0 ? "M Science had the lower error" : delta > 0 ? "Kalshi had the lower error" : "They had the same average error";
   const evidence = significant ? "The difference is statistically significant at the 5% level." : "The data do not establish a statistically significant difference at the 5% level.";
+  const fullExtent = Math.max(0.02, ...allRows.map((r) => Math.abs(r.mMinusK)), Math.abs(ci[0]), Math.abs(ci[1])) * 1.15;
+  // A logarithmic slider gives useful control around zero while preserving a full-range endpoint.
+  const minExtent = Math.min(fullExtent, 0.05);
+  const displayExtent = minExtent * Math.pow(fullExtent / minExtent, scale / 100);
   return (
     <section className="mt-error-model" aria-labelledby={hid}>
       <h4 id={hid}>{title}</h4>
@@ -234,7 +239,12 @@ function ErrorDifferenceModel({ s, allRows, excludedKeys, disp, onToggle }: { s:
       </div>
       <p className="mt-sent">Across <b>{s.n}</b> contracts. Negative means M Science was closer; positive means Kalshi was closer. Each contract contributes once, after averaging all of its timestamped estimate updates.</p>
       <p className="muted">Formula: <code>|M Science − reported| / |reported| − |Kalshi − reported| / |reported|</code>.</p>
-      <ErrorDifferencePlot allRows={allRows} excludedKeys={excludedKeys} disp={disp} mean={delta} ci={ci} onToggle={onToggle} />
+      <div className="mt-scale-control">
+        <label htmlFor="error-difference-scale">Graph range <b>±{pctTxt(displayExtent)}</b><input id="error-difference-scale" type="range" min="0" max="100" value={scale} onChange={(e) => setScale(Number(e.currentTarget.value))} /></label>
+        <button type="button" className="btn" onClick={() => setScale(100)} disabled={scale === 100}>Show full range</button>
+        <span>Changes the view only; calculations stay the same.</span>
+      </div>
+      <ErrorDifferencePlot allRows={allRows} excludedKeys={excludedKeys} disp={disp} mean={delta} ci={ci} extent={displayExtent} onToggle={onToggle} />
       <div className="mt-model-grid">
         <div><span>95% confidence interval</span><b>{pctTxt(ci[0])} to {pctTxt(ci[1])}</b></div>
         <div><span>Paired-test p-value</span><b>{pTxt(p)}</b></div>
@@ -252,15 +262,15 @@ function ErrorDifferenceModel({ s, allRows, excludedKeys, disp, onToggle }: { s:
 }
 
 /** Horizontal dot plot of the paired error differences, with the paired-test estimate and its confidence interval. */
-function ErrorDifferencePlot({ allRows, excludedKeys, disp, mean, ci, onToggle }: {
-  allRows: Resid[]; excludedKeys: Set<string>; disp: Map<string, string>; mean: number; ci: [number, number]; onToggle: (key: string) => void;
+function ErrorDifferencePlot({ allRows, excludedKeys, disp, mean, ci, extent, onToggle }: {
+  allRows: Resid[]; excludedKeys: Set<string>; disp: Map<string, string>; mean: number; ci: [number, number]; extent: number; onToggle: (key: string) => void;
 }) {
   const ref = useRef<HTMLDivElement>(null);
   const w = useWidth(ref);
   const points = [...allRows].sort((a, b) => a.mMinusK - b.mMinusK);
-  const extent = Math.max(0.02, ...points.map((r) => Math.abs(r.mMinusK)), Math.abs(ci[0]), Math.abs(ci[1])) * 1.15;
   const pad = { l: 36, r: 22, t: 22, b: 38 }, h = 190, pw = Math.max(80, w - pad.l - pad.r);
-  const x = (v: number) => pad.l + ((v + extent) / (2 * extent)) * pw;
+  const clamp = (v: number) => Math.max(-extent, Math.min(extent, v));
+  const x = (v: number) => pad.l + ((clamp(v) + extent) / (2 * extent)) * pw;
   const ticks = niceTicks(-extent, extent, Math.max(3, Math.round(pw / 100)));
   return (
     <figure className="mt-difference-plot" ref={ref}>
@@ -273,11 +283,13 @@ function ErrorDifferencePlot({ allRows, excludedKeys, disp, mean, ci, onToggle }
           const y = 70 + ((i * 37) % 82);
           const mWins = r.mMinusK < 0;
           const excluded = excludedKeys.has(r.matchKey);
-          return <g key={r.matchKey} onClick={() => onToggle(r.matchKey)} style={{ cursor: "pointer" }} opacity={excluded ? 0.58 : 1}><title>{disp.get(r.matchKey) ?? r.matchKey}: M Science error − Kalshi error {pctTxt(r.mMinusK)}. Click to {excluded ? "include" : "exclude"}.</title><circle cx={x(r.mMinusK)} cy={y} r={5.5} fill={excluded ? "var(--muted)" : mWins ? "var(--client)" : r.mMinusK > 0 ? "var(--kalshi)" : "var(--plain)"} stroke="var(--surface)" strokeWidth={1.5} /></g>;
+          const clipped = Math.abs(r.mMinusK) > extent;
+          const fill = excluded ? "var(--muted)" : mWins ? "var(--client)" : r.mMinusK > 0 ? "var(--kalshi)" : "var(--plain)";
+          return <g key={r.matchKey} onClick={() => onToggle(r.matchKey)} style={{ cursor: "pointer" }} opacity={excluded ? 0.58 : 1}><title>{disp.get(r.matchKey) ?? r.matchKey}: M Science error − Kalshi error {pctTxt(r.mMinusK)}{clipped ? " (outside displayed range)" : ""}. Click to {excluded ? "include" : "exclude"}.</title><circle cx={x(r.mMinusK)} cy={y} r={5.5} fill={fill} stroke="var(--surface)" strokeWidth={1.5} />{clipped && <path d={r.mMinusK < 0 ? `M${x(r.mMinusK) + 3},${y - 4} l-6,4 l6,4 z` : `M${x(r.mMinusK) - 3},${y - 4} l6,4 l-6,4 z`} fill={fill} />}</g>;
         })}
         <text x={pad.l} y={h - 2} textAnchor="start" fontSize={11} fill="var(--client)">M Science closer</text><text x={w - pad.r} y={h - 2} textAnchor="end" fontSize={11} fill="var(--kalshi)">Kalshi closer</text>
       </svg>}
-      <figcaption>Dots are contracts, not estimate updates. Each dot averages the timestamped comparisons for that contract; the diamond and line use included contracts only. Gray dots are excluded; click them to add them back.</figcaption>
+      <figcaption>Dots are contracts, not estimate updates. Each dot averages the timestamped comparisons for that contract; the diamond and line use included contracts only. Edge arrows mark dots outside the selected range. Gray dots are excluded; click them to add them back.</figcaption>
     </figure>
   );
 }

@@ -45,7 +45,7 @@
 .mt-rules { white-space: pre-wrap; font-size: 12.5px; color: var(--ink-2); max-height: 200px; overflow: auto; margin: 6px 0 0; }
 .mt-in { font: inherit; padding: 5px 8px; border: 1px solid var(--border); border-radius: 6px; background: var(--surface); color: var(--ink); }
 .mt-sent { margin: 0 0 8px; color: var(--ink); }
-.mt-error-model { max-height: min(760px, calc(100vh - 150px)); margin-top: 16px; overflow: auto; overscroll-behavior: contain; border: 1px solid var(--border); border-left: 4px solid var(--kalshi); border-radius: 8px; padding: 10px 12px; background: var(--surface-2); }
+.mt-error-model { margin-top: 16px; border: 1px solid var(--border); border-left: 4px solid var(--kalshi); border-radius: 8px; padding: 10px 12px; background: var(--surface-2); }
 .mt-error-model h4 { margin-top: 0; }
 .mt-callout-row { display: flex; align-items: end; justify-content: space-between; gap: 18px; margin: 6px 0 8px; }
 .mt-big-callout { display: grid; gap: 1px; }
@@ -60,6 +60,10 @@
 .mt-difference-plot { margin: 12px 0 4px; border: 1px solid var(--border); border-radius: 6px; background: var(--surface); overflow: hidden; }
 .mt-difference-plot svg { display: block; max-width: 100%; }
 .mt-difference-plot figcaption { padding: 5px 8px 7px; border-top: 1px solid var(--grid); color: var(--muted); font-size: 12px; }
+.mt-scale-control { display: flex; flex-wrap: wrap; align-items: center; gap: 6px 12px; margin: 10px 0 4px; color: var(--ink-2); font-size: 12px; }
+.mt-scale-control label { display: inline-flex; flex-wrap: wrap; align-items: center; gap: 6px; color: var(--ink); }
+.mt-scale-control input { width: min(260px, 55vw); accent-color: var(--client); }
+.mt-scale-control span { color: var(--muted); }
 .mt-model-grid { display: grid; grid-template-columns: repeat(3, minmax(0, 1fr)); gap: 8px; margin: 8px 0; }
 .mt-model-grid > div { border: 1px solid var(--border); background: var(--surface); border-radius: 6px; padding: 7px 8px; display: grid; gap: 2px; }
 .mt-model-grid span { color: var(--muted); font-size: 11.5px; }
