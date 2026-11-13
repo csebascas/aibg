@@ -223,6 +223,11 @@ def build_row(ms: list[dict], crosswalk: dict) -> dict:
     if strike_type == "RANGE":
         flags.append("non_above_strikes")
     strikes = sorted({float(m["strike"]) for m in ms if m.get("strike") is not None})
+    # reportDate is an ISO calendar day in the normalized public metadata. A release
+    # time is not available, so expose day start rather than pretending close time
+    # is the report time; lead-time analysis treats this as a calendar-day boundary.
+    report_days = {m.get("reportDate") for m in ms if re.fullmatch(r"\d{4}-\d{2}-\d{2}", str(m.get("reportDate") or ""))}
+    report_ts = int(datetime.fromisoformat(f"{next(iter(report_days))}T00:00:00+00:00").timestamp()) if len(report_days) == 1 else None
     close_ts = max(filter(None, (iso_ts(m.get("closeTime")) for m in ms)), default=None)
     settled = [m for m in ms if m.get("status") == "resolved"]
     settle_ts = max(filter(None, (iso_ts(m.get("settledAt")) for m in settled)), default=None)
@@ -242,7 +247,7 @@ def build_row(ms: list[dict], crosswalk: dict) -> dict:
         "kalshiTitle": m0.get("eventTitle") or "", "kalshiRulesText": (m0.get("rules") or "").split("\n\n")[0],
         "kalshiMetricPhrase": p0["phrase"] if p0 else None,
         "strikeType": strike_type, "strikes": strikes,
-        "closeTs": close_ts, "settlementTs": settle_ts, "settlementValue": settle_val,
+        "reportTs": report_ts, "closeTs": close_ts, "settlementTs": settle_ts, "settlementValue": settle_val,
         "labelSource": "PARSER", "labelStatus": "UNLABELED",
         "reviewedBy": None, "reviewedAt": None, "definitionNote": None,
         "r2Paths": [f"contracts/kalshi/{ticker}/{m['id']}" for m in ms],

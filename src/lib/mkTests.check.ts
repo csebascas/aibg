@@ -117,6 +117,15 @@ near(r0.d, 4 / 104 - 6 / 104, 1e-12, "d = absErrK - absErrM"); near(r0.zA!, 0.8,
 near(r0.mMinusK, 6 / 104 - 4 / 104, 1e-12, "mMinusK = absErrM - absErrK");
 ok(r0.sgnM === 1 && r0.sgnA === 1 && r0.sgnC === -1, "direction signs");
 
+// Lead-time analysis uses the exact effective estimate timestamp and a public report timestamp;
+// it must not fall back to market close when the report time is unavailable.
+const timed = residuals([
+  { matchKey: "TIMED", tier: "T1", M: 101, C: null, K: 100, sigmaK: 1, A: 100, estimateTs: 1_000_000, reportTs: 1_000_000 + 61.5 * 86400 },
+  { matchKey: "NO_REPORT_TIME", tier: "T1", M: 101, C: null, K: 100, sigmaK: 1, A: 100, estimateTs: 1_000_000, reportTs: null },
+]).rows;
+near(timed[0].daysBeforeReport, 61.5, 1e-12, "report-relative lead time");
+ok(timed[1].daysBeforeReport === null, "missing report timestamp stays unbucketed");
+
 // Three MScience updates on one contract remain three contemporaneous comparisons, then become one N.
 {
   const updates = residuals([

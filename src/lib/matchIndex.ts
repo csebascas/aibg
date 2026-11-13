@@ -10,6 +10,8 @@ export interface IndexRow {
   kalshiTitle: string; kalshiRulesText: string; kalshiMetricPhrase: string | null;
   /** ABOVE = "Above X" ladder (what our store really holds); RANGE = buckets (no example in our store yet, see distribution.ts). */
   strikeType: "ABOVE" | "RANGE"; strikes: number[]; // base units
+  /** UTC start of the public report date; null when Kalshi metadata has no report date. */
+  reportTs?: number | null;
   closeTs: number | null; settlementTs: number | null; settlementValue: number | null; // unix s
   labelSource: "PARSER" | "AI" | "MANUAL"; labelStatus: "UNLABELED" | "PROPOSED" | "APPROVED" | "REJECTED";
   reviewedBy: string | null; reviewedAt: string | null; definitionNote: string | null;

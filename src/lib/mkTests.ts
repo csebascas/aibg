@@ -11,6 +11,10 @@ export type MkVol = "HIGH_VOL" | "LOW_VOL";
 export interface MkInput {
   matchKey: string;
   tier: MkTier;
+  /** Exact effective timestamp used for the contemporaneous Kalshi snapshot. */
+  estimateTs?: number | null;
+  /** Public report-day timestamp; null means this snapshot cannot enter a lead-time window. */
+  reportTs?: number | null;
   M: number;
   C: number | null;
   /** The Kalshi ladder's middle guess and its spread (from kEstimate); null when no usable ladder. */
@@ -26,6 +30,8 @@ export interface Resid {
   matchKey: string;
   tier: MkTier;
   vol: MkVol | null;
+  /** Calendar days from the estimate snapshot to the public report day; null when its date is unavailable. */
+  daysBeforeReport: number | null;
   /** (X - A) / A */
   errM: number; errK: number; errC: number | null;
   absErrM: number; absErrK: number; absErrC: number | null;
@@ -66,6 +72,7 @@ export function residuals(inputs: MkInput[]): { rows: Resid[]; excluded: Exclude
     const absErrM = Math.abs(errM), absErrK = Math.abs(errK), absErrC = errC === null ? null : Math.abs(errC);
     rows.push({
       matchKey: r.matchKey, tier: r.tier, vol: r.vol ?? null,
+      daysBeforeReport: fin(r.estimateTs) && fin(r.reportTs) ? (r.reportTs - r.estimateTs) / 86400 : null,
       errM, errK, errC, absErrM, absErrK, absErrC,
       d: absErrK - absErrM, dC: absErrC === null ? null : absErrK - absErrC,
       mMinusK: absErrM - absErrK,
@@ -95,6 +102,7 @@ export function aggregateContracts(snapshots: Resid[]): Resid[] {
     const z = g.filter((r) => r.zA !== null);
     return {
       matchKey: first.matchKey, tier: first.tier, vol: g.filter((r) => r.vol === "HIGH_VOL").length * 2 >= g.length ? "HIGH_VOL" : "LOW_VOL",
+      daysBeforeReport: (() => { const timed = g.filter((r) => r.daysBeforeReport !== null); return timed.length ? avg(timed, "daysBeforeReport") : null; })(),
       errM, errK, errC, absErrM, absErrK, absErrC, d: absErrK - absErrM, mMinusK: absErrM - absErrK,
       dC: absErrC === null ? null : absErrK - absErrC, zA: z.length ? avg(z, "zA") : null,
       gapMK: avg(g, "gapMK"), gapCK: withC.length ? avg(withC, "gapCK") : null,

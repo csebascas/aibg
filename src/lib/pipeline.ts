@@ -61,7 +61,8 @@ export async function runPipeline(csvText: string, index: MatchIndex, opts: Pipe
   const inputByLine = new Map<number, MkInput>();
   for (const m of selection.matched) {
     const k = kByLine.get(m.row.line); if (!k) continue;
-    inputByLine.set(m.row.line, { matchKey: m.row.matchKey, tier: m.row.tier, M: m.row.M, C: m.row.C, K: k.K, sigmaK: k.sigmaK, A: m.row.A, vol: k.volumeTag });
+    inputByLine.set(m.row.line, { matchKey: m.row.matchKey, tier: m.row.tier, estimateTs: k.T, reportTs: m.event.reportTs ?? null,
+      M: m.row.M, C: m.row.C, K: k.K, sigmaK: k.sigmaK, A: m.row.A, vol: k.volumeTag });
   }
   const inputs = [...inputByLine.values()];
   const tests = runMkTests(inputs);
