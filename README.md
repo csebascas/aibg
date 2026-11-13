@@ -20,6 +20,22 @@ python scripts/fetch_markets.py
 # refresh the page
 ```
 
+## Kalshi contract coverage and shared R2 store
+
+Before claiming the shared bucket has every currently discoverable quarterly Kalshi KPI contract, run the reproducible public-data loop:
+
+```bash
+python scripts/sync_store.py pull --venue kalshi
+python scripts/audit_kalshi_contract_coverage.py --check
+# fetch only the series/events named in coverage_audit.json, then rebuild the index
+python scripts/kalshi_index.py update
+python scripts/audit_kalshi_contract_coverage.py --check
+python scripts/sync_store.py push --venue kalshi --dry-run
+python scripts/sync_store.py push --venue kalshi
+```
+
+The audit checks public Kalshi IDs and the allowed `meta.json`, `raw.json`, and `prices.parquet` files only. It never reads or uploads M Science data. A clean final `--check` is the evidence that R2 is complete for the current discoverable universe.
+
 ## Tabs
 
 | Tab | What it's for |
