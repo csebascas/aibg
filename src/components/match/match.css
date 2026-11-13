@@ -116,6 +116,9 @@
 .mt-workbench-tools .mt-in { min-width: min(340px, 100%); }
 .mt-workbench-table { margin: 0; border: 0; border-radius: 0; max-height: 480px; }
 .mt-workbench-table td small { display: block; margin-top: 2px; color: var(--muted); font-size: 10.5px; font-variant-numeric: tabular-nums; }
+.mt-kalshi-link { color: var(--ink); text-decoration: none; }
+.mt-kalshi-link:hover { color: var(--client); text-decoration: underline; text-underline-offset: 2px; }
+.mt-kalshi-link:focus-visible { outline: 2px solid var(--client); outline-offset: 2px; border-radius: 2px; }
 .mt-inspector-detail { margin: 0; min-width: 0; }
 .mt-inspector-detail h3 { font-size: 15px; }
 .mt-inspector-empty { min-height: 360px; border: 1px dashed var(--border); border-radius: 12px; display: grid; align-content: center; gap: 5px; padding: 24px; background: var(--surface-2); }

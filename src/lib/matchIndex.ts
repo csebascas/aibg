@@ -22,8 +22,11 @@ export interface MatchIndex { version: string; builtAt: string; rows: IndexRow[]
 
 export const LABEL_STATUSES = ["UNLABELED", "PROPOSED", "APPROVED", "REJECTED"] as const;
 
-/** Public Kalshi event endpoint; it contains the contract's live event metadata and rules. */
-export const kalshiEventUrl = (eventTicker: string) => `https://api.elections.kalshi.com/trade-api/v2/events/${encodeURIComponent(eventTicker)}`;
+/** Public Kalshi event page, rather than the exchange API endpoint. */
+export const kalshiEventUrl = (eventTicker: string) => {
+  const series = eventTicker.split("-", 1)[0] ?? eventTicker;
+  return `https://kalshi.com/markets/${encodeURIComponent(series.toLowerCase())}/${encodeURIComponent(eventTicker.toLowerCase())}`;
+};
 
 /** Light shape check of parsed JSON (the file is ours, but a stale or hand-edited one should fail loudly, not quietly mis-join). */
 export function parseMatchIndex(json: unknown): MatchIndex {
