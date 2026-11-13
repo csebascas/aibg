@@ -14,6 +14,7 @@ const ev = (ticker: string, status: IndexRow["labelStatus"], metric = "Sales"): 
   eventTicker: `KX${ticker}-${metric}`, marketTickers: strikes.map((k) => `KX${ticker}-${k}`),
   matchKey: `${ticker}|${metric}|2026|Q3`, ticker, metric, fiscalYear: 2026, fiscalQuarter: 3,
   kalshiTitle: "t", kalshiRulesText: "r", kalshiMetricPhrase: null, strikeType: "ABOVE", strikes,
+  reportTs: T + 45 * 86400,
   closeTs: settle, settlementTs: settle, settlementValue: null, labelSource: "PARSER", labelStatus: status,
   reviewedBy: null, reviewedAt: null, definitionNote: null, r2Paths: strikes.map((k) => `kalshi/KX${ticker}-${k}`),
 });
@@ -67,6 +68,7 @@ ok(/^[0-9a-f]{64}$/.test(r.manifest.csvHash) && r.manifest.runId === r.audit.run
 ok(!JSON.stringify(r.manifest).includes("garbage"), "manifest holds hash only");
 ok(r.audit.all().some((x) => x.stage === "ingest") && r.audit.all().some((x) => x.stage === "select") && r.audit.all().some((x) => x.rule === "k_estimate") && r.audit.all().some((x) => x.rule === "k_failed"), "one log across stages");
 ok(r.tests.groups.length > 0, "tests ran");
+ok(r.leadTime.some((x) => x.window.label === "60–31" && x.rows.length > 0), "pipeline exposes ordered lead-time groups");
 
 // header-only problem: every line rejected, nothing thrown
 const bad = await runPipeline("a,b\n1,2\n3,4", index, { loadTicks });

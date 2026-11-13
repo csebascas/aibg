@@ -7,7 +7,7 @@ import type { IndexRow, MatchIndex } from "./matchIndex";
 import { selectContracts, type Selection } from "./select";
 import { loadTicks as defaultLoadTicks, type LadderTicks } from "./prices";
 import { estimateK, tagVolumes, type KResult } from "./kEstimate";
-import { runMkTests, type MkInput } from "./mkTests";
+import { leadTimeResults, runMkTests, type MkInput } from "./mkTests";
 
 export interface PipelineRow {
   key: string; keyDisplay: string; tier: Tier;
@@ -20,7 +20,7 @@ export interface PipelineResult {
   audit: AuditLog; manifest: RunManifest; ingest: IngestResult; selection: Selection;
   /** One per CSV data line, input order; every row accounted for. */
   rows: PipelineRow[];
-  ks: KResult[]; inputs: MkInput[]; tests: ReturnType<typeof runMkTests>;
+  ks: KResult[]; inputs: MkInput[]; tests: ReturnType<typeof runMkTests>; leadTime: ReturnType<typeof leadTimeResults>;
   counts: { uploaded: number; matched: number; noContract: number; pendingReview: number; blocked: number; rejected: number; dropped: number; scored: number;
     /** matched / valid uploaded keys (rows that passed ingest) */ matchRate: number };
 }
@@ -66,6 +66,7 @@ export async function runPipeline(csvText: string, index: MatchIndex, opts: Pipe
   }
   const inputs = [...inputByLine.values()];
   const tests = runMkTests(inputs);
+  const leadTime = leadTimeResults(inputs);
   audit.log({ stage: "analysis", action: "COMPUTED", rule: "mk_tests", inputs: { n_inputs: inputs.length }, result: { groups: tests.groups.length, excluded: tests.excluded.length }, reason: "M vs K tests run." });
 
   // one PipelineRow per CSV data line
@@ -115,5 +116,5 @@ export async function runPipeline(csvText: string, index: MatchIndex, opts: Pipe
     pendingReview: selection.pendingReview.length, blocked: selection.blocked.length, rejected: ingest.rejected.length,
     dropped: ingest.dropped.length, scored, matchRate: ingest.clean.length ? selection.matched.length / ingest.clean.length : 0,
   };
-  return { audit, manifest, ingest, selection, rows, ks, inputs, tests, counts };
+  return { audit, manifest, ingest, selection, rows, ks, inputs, tests, leadTime, counts };
 }

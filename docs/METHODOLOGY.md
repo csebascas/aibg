@@ -99,6 +99,12 @@ For each estimate time, with A = reported number:
 - **Timing check panel:** lists scored estimates made within 3 days of the market close, or that equal the reported number to 0.05%. Informational.
 - Groups: All / T1 / T2 / High-volume only. Consensus is tested against the market the same way.
 
+### Accuracy by timing (exploratory)
+
+The page also breaks results into fixed calendar-day windows before the public report date: **90–61, 60–31, 30–15, 14–8, and 7–3 days**. Every snapshot is compared to Kalshi at its own timestamp. Within each window, all snapshots for the same contract-quarter are averaged before testing, so a frequently revised estimate never receives extra weight. A contract-quarter may appear once in more than one window when it has estimates at different points in the quarter.
+
+Snapshots without a public report date, made fewer than 3 days before the report date, or more than 90 days before it are excluded from this breakdown and counted visibly. The all-up contract-quarter result remains the primary result. Timing-window results are exploratory—especially below 30 observations—and are not a standalone marketing claim.
+
 ## 8. Public Kalshi data (`scripts/`)
 
 | Script | Does |
@@ -142,3 +148,4 @@ Tick these off and write the answer next to them. Until the first one is answere
 | 2026-11-08 | "Without the extreme contract" view, 30-point cutoff | One contract (Best Buy domestic comps, MScience exactly right on a big surprise) flipped the average. Cutoff chosen after seeing it |
 | 2026-11-08 | Results page simplified: one chart with a "leave out far-out contract" checkbox, win counts in one line, timing check collapsed unless something is flagged | Page was getting long and busy |
 | 2026-11-08 | Timing check panel | Spot estimates equal to the reported number or close to the market close |
+| 2026-11-12 | Report-relative timing windows | Test whether MScience is more accurate earlier without allowing repeated revisions to overweight a contract-quarter |

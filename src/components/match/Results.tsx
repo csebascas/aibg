@@ -1,5 +1,5 @@
 import { useMemo, useRef, useState } from "react";
-import { HINT_BELOW, groupResult, runMkTests, type GroupResult, type MkInput, type Resid, type SideTests } from "../../lib/mkTests";
+import { HINT_BELOW, groupResult, leadTimeResults, runMkTests, type GroupResult, type LeadTimeGroupResult, type MkInput, type Resid, type SideTests } from "../../lib/mkTests";
 import type { PipelineResult } from "../../lib/pipeline";
 import { niceTicks, useWidth } from "../ContractChart";
 import { asOfFor } from "../../lib/prices";
@@ -39,6 +39,7 @@ export function Results({ res, split, onSplit, onTrace, onDrill, traceKey, metho
   const inputs = useMemo<MkInput[]>(() => method === "pdf" ? res.inputs : res.rows.flatMap((r) =>
     r.input && r.k ? [{ ...r.input, K: r.k.KMedianInterp }] : []), [method, res]);
   const tests = useMemo(() => method === "pdf" ? res.tests : runMkTests(inputs), [inputs, method, res]);
+  const leadTime = useMemo(() => method === "pdf" ? res.leadTime : leadTimeResults(inputs), [inputs, method, res]);
   const rows = useMemo(() => tests.rows.filter((r) => inSplit(r, split)), [split, tests]);
   const disp = useMemo(() => new Map(res.rows.map((r) => [r.key, r.keyDisplay])), [res]);
   const g = groupOf(tests.groups, split);
@@ -69,6 +70,8 @@ export function Results({ res, split, onSplit, onTrace, onDrill, traceKey, metho
       {n < HINT_BELOW && <p className="mt-warn" style={{ marginTop: 8 }}><b>Only {n} reports: a hint, not a result.</b> Below {HINT_BELOW} the answers can flip with one more row.</p>}
       <p className="muted" style={{ marginTop: 6 }}>{method === "median" ? "50% threshold uses the point where the cleaned Kalshi ladder crosses 50%." : "Distribution mean uses the mean of Kalshi’s reconstructed probability curve."}</p>
       {tests.excluded.length > 0 && <p className="muted" style={{ marginTop: 6 }}>{tests.excluded.length} {tests.excluded.length === 1 ? "row" : "rows"} could not be compared (for example a reported number of 0). They are listed in the audit log.</p>}
+
+      <LeadTimeTable groups={leadTime} />
 
       {g && n > 0 && extreme.length > 0 && gKept && (
         <label className="mt-row" style={{ marginTop: 8, cursor: "pointer" }}>
@@ -142,6 +145,26 @@ export function Results({ res, split, onSplit, onTrace, onDrill, traceKey, metho
           </details>
       )}
     </div>
+  );
+}
+
+/** Exploratory report-relative view; primary all-up statistics above remain the headline. */
+function LeadTimeTable({ groups }: { groups: LeadTimeGroupResult[] }) {
+  const excluded = groups[0]?.excluded;
+  return (
+    <details className="mt-how" style={{ marginTop: 10 }}>
+      <summary><b>Accuracy by timing</b> <span className="muted">· exploratory, one contract-quarter per window</span></summary>
+      <p className="mt-sent">Each estimate is compared with Kalshi at its own timestamp, then revisions for the same contract-quarter are averaged within a report-relative window. A quarter can appear in more than one window.</p>
+      <div className="mt-scroll"><table className="mt-table"><thead><tr><th>Days before report</th><th className="num">N</th><th className="num">MScience − Kalshi error</th><th className="num">MScience / Kalshi wins</th><th className="num">95% range</th></tr></thead>
+        <tbody>{groups.map(({ window, rows, group }) => {
+          const mean = group.m.paired.meanD === null ? null : -group.m.paired.meanD;
+          const ci = group.m.paired.ci ? [-group.m.paired.ci[1], -group.m.paired.ci[0]] : null;
+          const wins = rows.filter((r) => r.mMinusK < 0).length, losses = rows.filter((r) => r.mMinusK > 0).length;
+          return <tr key={window.label}><td>{window.label}</td><td className="num">{rows.length}</td><td className={`num ${mean !== null && mean < 0 ? "mt-delta-good" : mean !== null && mean > 0 ? "mt-delta-bad" : ""}`}>{mean === null ? "–" : pctTxt(mean)}</td><td className="num">{wins} / {losses}</td><td className="num">{ci ? `${pctTxt(ci[0])} to ${pctTxt(ci[1])}` : "–"}</td></tr>;
+        })}</tbody></table></div>
+      {excluded && <p className="muted">Excluded from timing windows: {excluded.noReportTime} without a report date, {excluded.tooLate} within 3 days of reporting or later, and {excluded.tooEarly} more than 90 days early.</p>}
+      <p className="muted">Negative means MScience was closer. Windows below {HINT_BELOW} contract-quarters are directional only; do not treat them as a marketing claim.</p>
+    </details>
   );
 }
 
