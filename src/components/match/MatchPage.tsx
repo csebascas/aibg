@@ -35,6 +35,7 @@ export function MatchPage() {
   const [contractKey, setContractKey] = useState<string | null>(null);
   const [split, setSplit] = useState<Split>("all");
   const [method, setMethod] = useState<KMethod>("median");
+  const [excludedKeys, setExcludedKeys] = useState<Set<string>>(() => new Set());
   const [baseline, setBaseline] = useState<BaselineAudit | null>(null);
   const [structuralAudit, setStructuralAudit] = useState<StructuralAudit | null>(null);
 
@@ -64,7 +65,7 @@ export function MatchPage() {
       const updates = new Map<string, number>();
       for (const row of result.rows) if (row.status === "scored" && row.k) updates.set(row.key, (updates.get(row.key) ?? 0) + 1);
       const richest = [...updates.entries()].sort((a, b) => b[1] - a[1])[0]?.[0] ?? null;
-      setRes(result); setFileName(name); setFileText(text); setRunIndexBuiltAt(nextIndex.builtAt); setRunRevision(ANALYSIS_REVISION); setContractKey(richest);
+      setRes(result); setFileName(name); setFileText(text); setRunIndexBuiltAt(nextIndex.builtAt); setRunRevision(ANALYSIS_REVISION); setContractKey(richest); setExcludedKeys(new Set());
     } catch (e) { setErr(e instanceof Error ? e.message : "The run failed."); }
     finally { setBusy(false); }
   };
@@ -108,12 +109,12 @@ export function MatchPage() {
     {err && <div className="mt-warn"><b>The run stopped.</b> {err}</div>}
     {res && <>
       {baseline && <p className="mt-score-context">This file produced its own scored subset below. It is not the coverage denominator: the reviewed baseline is {baseline.approvedMappings} contract-quarters.</p>}
-      <AccuracyOverview res={res} method={method} />
+      <AccuracyOverview res={res} method={method} excludedKeys={excludedKeys} />
       <section className="mt-workspace" aria-label="Contract-quarter explorer">
         <ContractWorkbench res={res} selectedKey={contractKey} onOpen={setContractKey} />
         {contractKey ? <ContractQuarterDetail key={contractKey} res={res} contractKey={contractKey} method={method} onTrace={() => undefined} /> : <aside className="mt-inspector-empty"><h3>No reported contract-quarter selected</h3><p>Choose a scored quarter to compare each M Science estimate with Kalshi at that same publication time.</p></aside>}
       </section>
-      <section className="mt-evidence-section"><h3>Evidence and robustness checks</h3><p>These graphs show the contract-level distribution, confidence range, and the effect of the far-out observation.</p><Results res={res} split={split} onSplit={setSplit} method={method} onMethod={setMethod} onTrace={() => undefined} onDrill={setContractKey} traceKey={contractKey ?? ""} /></section>
+      <section className="mt-evidence-section"><h3>Evidence and robustness checks</h3><p>These graphs show the contract-level distribution, confidence range, and the effect of the far-out observation.</p><Results res={res} split={split} onSplit={setSplit} method={method} onMethod={setMethod} onTrace={() => undefined} onDrill={setContractKey} traceKey={contractKey ?? ""} excludedKeys={excludedKeys} onToggleExcluded={(key) => setExcludedKeys((old) => { const next = new Set(old); next.has(key) ? next.delete(key) : next.add(key); return next; })} onExcludeKeys={(keys) => setExcludedKeys((old) => new Set([...old, ...keys]))} onRestoreAll={() => setExcludedKeys(new Set())} /></section>
     </>}
   </div>;
 }
