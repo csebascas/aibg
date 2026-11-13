@@ -10,7 +10,7 @@ const SPLITS: { id: Split; label: string }[] = [{ id: "all", label: "All" }, { i
 export type KMethod = "median" | "pdf";
 const METHODS: { id: KMethod; label: string }[] = [{ id: "median", label: "50% threshold" }, { id: "pdf", label: "Distribution mean" }];
 
-/** A contract whose MScience-minus-Kalshi miss is more than 30 points from zero is shown separately, never silently dropped. Chosen AFTER seeing one such contract, so it is a robustness check, not a pre-registered rule. */
+/** A contract whose M Science-minus-Kalshi miss is more than 30 points from zero is shown separately, never silently dropped. Chosen AFTER seeing one such contract, so it is a robustness check, not a pre-registered rule. */
 const EXTREME_CUT = 0.3;
 
 /** Anonymous summary of one set of contracts: numbers only, no tickers, metrics or keys. */
@@ -49,7 +49,7 @@ export function Results({ res, split, onSplit, onTrace, onDrill, traceKey, metho
   const gKept = useMemo(() => (extreme.length && kept.length ? groupResult("without extreme", kept, "all", "all") : null), [extreme, kept]);
   const downloadFindings = () => {
     if (!g) return;
-    const out = { note: "Anonymous summary: numbers only. MScience minus Kalshi miss, as a share of the reported number; below 0 = MScience closer.",
+    const out = { note: "Anonymous summary: numbers only. M Science minus Kalshi miss, as a share of the reported number; below 0 = M Science closer.",
       method, group: split, extremeCutoff: EXTREME_CUT, all: summarize(g.m, rows), withoutExtreme: gKept ? summarize(gKept.m, kept) : null, extremeCount: extreme.length };
     const a = document.createElement("a");
     a.href = URL.createObjectURL(new Blob([JSON.stringify(out, null, 1)], { type: "application/json" }));
@@ -90,7 +90,7 @@ export function Results({ res, split, onSplit, onTrace, onDrill, traceKey, metho
         const a = summarize(leaveOut && gKept ? gKept.m : g.m, leaveOut && gKept ? kept : rows);
         return (
           <p className="mt-sent" style={{ marginTop: 8 }}>
-            MScience was closer on <b>{a.mscienceCloser}</b> contracts and Kalshi on <b>{a.kalshiCloser}</b>{a.tied ? ` (${a.tied} tied)` : ""}. Typical (median) gap: <b>{a.medianDiff === null ? "–" : pctTxt(a.medianDiff)}</b>.{" "}
+            M Science was closer on <b>{a.mscienceCloser}</b> contracts and Kalshi on <b>{a.kalshiCloser}</b>{a.tied ? ` (${a.tied} tied)` : ""}. Typical (median) gap: <b>{a.medianDiff === null ? "–" : pctTxt(a.medianDiff)}</b>.{" "}
             <button className="btn" onClick={downloadFindings}>Download numbers for the slides</button>
           </p>
         );
@@ -115,14 +115,14 @@ export function Results({ res, split, onSplit, onTrace, onDrill, traceKey, metho
                         <td className="num">{r.updates}</td><td>{r.tier}</td>
                         <td className="num">{pctTxt(r.absErrK)}</td><td className="num">{pctTxt(r.absErrM)}</td>
                         <td className={`num ${r.mMinusK < 0 ? "mt-delta-good" : r.mMinusK > 0 ? "mt-delta-bad" : ""}`}>{pctTxt(r.mMinusK)}</td>
-                        <td>{r.d > 0 ? "◆ MScience" : r.d < 0 ? "● Market" : "= Same"}</td>
+                        <td>{r.d > 0 ? "◆ M Science" : r.d < 0 ? "● Market" : "= Same"}</td>
                       </tr>
                     );
                   })}
                 </tbody>
               </table>
             </div>
-            <p className="muted" style={{ marginTop: 4 }}>Each row averages every timestamped MScience/Kalshi comparison for that contract. Miss = absolute distance from the reported number, as a share of it.</p>
+            <p className="muted" style={{ marginTop: 4 }}>Each row averages every timestamped M Science/Kalshi comparison for that contract. Miss = absolute distance from the reported number, as a share of it.</p>
           </div>
           <div>
             <h4>Misses side by side</h4>
@@ -136,7 +136,7 @@ export function Results({ res, split, onSplit, onTrace, onDrill, traceKey, metho
           <details className="mt-how"><summary><b>How the significance test works</b></summary>
           <div>
           <h4 style={{ marginTop: 10 }}>Supporting checks</h4>
-          <SideSentences title="MScience against the market" s={g.m} />
+          <SideSentences title="M Science against the market" s={g.m} />
           <SideSentences title="Consensus against the market" s={g.c} />
           {method === "pdf" && g.medianAbsZ !== null && <p className="mt-sent">The market&rsquo;s own spread: the reported number landed a typical <b>{g.medianAbsZ.toFixed(2)}</b> spreads from its middle guess.</p>}
           <button className="btn" aria-expanded={numbers} onClick={() => setNumbers(!numbers)}>{numbers ? "Hide numbers" : "Show numbers"}</button>
@@ -155,7 +155,7 @@ function LeadTimeTable({ groups }: { groups: LeadTimeGroupResult[] }) {
     <details className="mt-how" style={{ marginTop: 10 }}>
       <summary><b>Accuracy by timing</b> <span className="muted">· exploratory, one contract-quarter per window</span></summary>
       <p className="mt-sent">Each estimate is compared with Kalshi at its own timestamp, then revisions for the same contract-quarter are averaged within a report-relative window. A quarter can appear in more than one window.</p>
-      <div className="mt-scroll"><table className="mt-table"><thead><tr><th>Days before report</th><th className="num">N</th><th className="num">MScience − Kalshi error</th><th className="num">MScience / Kalshi wins</th><th className="num">95% range</th></tr></thead>
+      <div className="mt-scroll"><table className="mt-table"><thead><tr><th>Days before report</th><th className="num">N</th><th className="num">M Science − Kalshi error</th><th className="num">M Science / Kalshi wins</th><th className="num">95% range</th></tr></thead>
         <tbody>{groups.map(({ window, rows, group }) => {
           const mean = group.m.paired.meanD === null ? null : -group.m.paired.meanD;
           const ci = group.m.paired.ci ? [-group.m.paired.ci[1], -group.m.paired.ci[0]] : null;
@@ -163,7 +163,7 @@ function LeadTimeTable({ groups }: { groups: LeadTimeGroupResult[] }) {
           return <tr key={window.label}><td>{window.label}</td><td className="num">{rows.length}</td><td className={`num ${mean !== null && mean < 0 ? "mt-delta-good" : mean !== null && mean > 0 ? "mt-delta-bad" : ""}`}>{mean === null ? "–" : pctTxt(mean)}</td><td className="num">{wins} / {losses}</td><td className="num">{ci ? `${pctTxt(ci[0])} to ${pctTxt(ci[1])}` : "–"}</td></tr>;
         })}</tbody></table></div>
       {excluded && <p className="muted">Excluded from timing windows: {excluded.noReportTime} without a report date, {excluded.tooLate} within 3 days of reporting or later, and {excluded.tooEarly} more than 90 days early.</p>}
-      <p className="muted">Negative means MScience was closer. Windows below {HINT_BELOW} contract-quarters are directional only; do not treat them as a marketing claim.</p>
+      <p className="muted">Negative means M Science was closer. Windows below {HINT_BELOW} contract-quarters are directional only; do not treat them as a marketing claim.</p>
     </details>
   );
 }
@@ -192,35 +192,35 @@ function TimingCheck({ res }: { res: PipelineResult }) {
           <p className="mt-sent"><b>{flagged.length}</b> of {scored} scored estimates {flagged.length === 1 ? "needs" : "need"} a look, across <b>{keys.length}</b> {keys.length === 1 ? "contract" : "contracts"}. Estimates that equal the reported number exactly, or came less than 3 days before the market closed, may have been made after the report.</p>
           <div className="mt-scroll"><table className="mt-table"><thead><tr><th>Contract</th><th className="num">Hours before market close</th><th>Why</th></tr></thead>
             <tbody>{flagged.slice(0, 40).map((f, i) => <tr key={i}><td>{f.key}</td><td className="num">{f.hoursBefore === null ? "–" : Math.round(f.hoursBefore)}</td><td>{[f.same ? "Equals the reported number" : "", f.late ? "Within 3 days of the close" : ""].filter(Boolean).join("; ")}</td></tr>)}</tbody></table></div>
-          <p className="muted">If an estimate equals the reported number but was made days before the report, it is probably just an accurate forecast. If it was made on or after the report day, ask MScience how it was produced.</p>
+          <p className="muted">If an estimate equals the reported number but was made days before the report, it is probably just an accurate forecast. If it was made on or after the report day, ask M Science how it was produced.</p>
         </>
       )}
     </details>
   );
 }
 
-/** The primary model, stated in the direction users naturally ask for: MScience error minus Kalshi error. */
+/** The primary model, stated in the direction users naturally ask for: M Science error minus Kalshi error. */
 function ErrorDifferenceModel({ s, rows, disp, onPick, title = "Average contract-level error difference" }: { s: SideTests; rows: Resid[]; disp: Map<string, string>; onPick: (key: string) => void; title?: string }) {
   const p = s.paired.p, hid = `em-${title.replace(/\W+/g, "-")}`;
   if (s.paired.tooFew || s.paired.meanD === null || s.paired.ci === null || p === null) {
-    return <div className="mt-error-model"><h4>Error-difference model</h4><p>There are not yet enough paired reported values to estimate MScience error − Kalshi error.</p></div>;
+    return <div className="mt-error-model"><h4>Error-difference model</h4><p>There are not yet enough paired reported values to estimate M Science error − Kalshi error.</p></div>;
   }
   // mkTests internally stores Kalshi minus MScience so positive means MScience wins.
   // Negate and reverse the interval to expose the requested MScience minus Kalshi model.
   const delta = -s.paired.meanD;
   const ci: [number, number] = [-s.paired.ci[1], -s.paired.ci[0]];
   const significant = p < 0.05;
-  const winner = delta < 0 ? "MScience had the lower error" : delta > 0 ? "Kalshi had the lower error" : "They had the same average error";
+  const winner = delta < 0 ? "M Science had the lower error" : delta > 0 ? "Kalshi had the lower error" : "They had the same average error";
   const evidence = significant ? "The difference is statistically significant at the 5% level." : "The data do not establish a statistically significant difference at the 5% level.";
   return (
     <section className="mt-error-model" aria-labelledby={hid}>
       <h4 id={hid}>{title}</h4>
       <div className="mt-callout-row">
-        <div className="mt-big-callout"><b className={delta < 0 ? "mt-delta-good" : delta > 0 ? "mt-delta-bad" : ""}>{pctTxt(delta)}</b><span>MScience error − Kalshi error</span></div>
+        <div className="mt-big-callout"><b className={delta < 0 ? "mt-delta-good" : delta > 0 ? "mt-delta-bad" : ""}>{pctTxt(delta)}</b><span>M Science error − Kalshi error</span></div>
         <div className="mt-n-callout" aria-label={`Sample size: ${s.n} contract-quarters`}><span>N</span><b>{s.n}</b><small>contract-quarters</small></div>
       </div>
-      <p className="mt-sent">Across <b>{s.n}</b> contracts. Negative means MScience was closer; positive means Kalshi was closer. Each contract contributes once, after averaging all of its timestamped estimate updates.</p>
-      <p className="muted">Formula: <code>|MScience − reported| / |reported| − |Kalshi − reported| / |reported|</code>.</p>
+      <p className="mt-sent">Across <b>{s.n}</b> contracts. Negative means M Science was closer; positive means Kalshi was closer. Each contract contributes once, after averaging all of its timestamped estimate updates.</p>
+      <p className="muted">Formula: <code>|M Science − reported| / |reported| − |Kalshi − reported| / |reported|</code>.</p>
       <ErrorDifferencePlot rows={rows} disp={disp} mean={delta} ci={ci} onPick={onPick} />
       <div className="mt-model-grid">
         <div><span>95% confidence interval</span><b>{pctTxt(ci[0])} to {pctTxt(ci[1])}</b></div>
@@ -231,9 +231,9 @@ function ErrorDifferenceModel({ s, rows, disp, onPick, title = "Average contract
         <b>Paired hypothesis test</b>
         <span><i>H</i><sub>0</sub>: E[<i>d</i>] = 0</span>
         <span><i>H</i><sub>A</sub>: E[<i>d</i>] ≠ 0</span>
-        <p>For each contract-quarter, <i>d</i> = average MScience absolute percent error − average Kalshi absolute percent error across all estimate timestamps. Two-sided paired t-test{ s.paired.t !== null && s.paired.df !== null ? `: t(${s.paired.df}) = ${s.paired.t.toFixed(2)}.` : "."}</p>
+        <p>For each contract-quarter, <i>d</i> = average M Science absolute percent error − average Kalshi absolute percent error across all estimate timestamps. Two-sided paired t-test{ s.paired.t !== null && s.paired.df !== null ? `: t(${s.paired.df}) = ${s.paired.t.toFixed(2)}.` : "."}</p>
       </div>
-      <p className="muted">{winner}. {evidence}{s.paired.hint ? ` Only ${s.n} contracts are available, so treat this as directional evidence rather than a durable finding.` : ""} Each point first averages all same-contract MScience/Kalshi comparisons made at their respective timestamps.</p>
+      <p className="muted">{winner}. {evidence}{s.paired.hint ? ` Only ${s.n} contracts are available, so treat this as directional evidence rather than a durable finding.` : ""} Each point first averages all same-contract M Science/Kalshi comparisons made at their respective timestamps.</p>
     </section>
   );
 }
@@ -251,7 +251,7 @@ function ErrorDifferencePlot({ rows, disp, mean, ci, onPick }: {
   const ticks = niceTicks(-extent, extent, Math.max(3, Math.round(pw / 100)));
   return (
     <figure className="mt-difference-plot" ref={ref}>
-      {w > 0 && <svg width={w} height={h} role="img" aria-label={`Dot plot of ${points.length} MScience error minus Kalshi error differences. The mean is ${pctTxt(mean)} and the 95 percent confidence interval is ${pctTxt(ci[0])} to ${pctTxt(ci[1])}.`}>
+      {w > 0 && <svg width={w} height={h} role="img" aria-label={`Dot plot of ${points.length} M Science error minus Kalshi error differences. The mean is ${pctTxt(mean)} and the 95 percent confidence interval is ${pctTxt(ci[0])} to ${pctTxt(ci[1])}.`}>
         {ticks.map((t) => <g key={t}><line x1={x(t)} x2={x(t)} y1={pad.t} y2={h - pad.b} stroke={t === 0 ? "var(--ink)" : "var(--grid)"} strokeWidth={t === 0 ? 1.5 : 1} /><text x={x(t)} y={h - 14} textAnchor="middle" fontSize={11} fill="var(--muted)">{Math.round(t * 100)}%</text></g>)}
         <line x1={x(ci[0])} x2={x(ci[1])} y1={36} y2={36} stroke="var(--ink)" strokeWidth={4} strokeLinecap="round" />
         <line x1={x(ci[0])} x2={x(ci[0])} y1={29} y2={43} stroke="var(--ink)" strokeWidth={2} /><line x1={x(ci[1])} x2={x(ci[1])} y1={29} y2={43} stroke="var(--ink)" strokeWidth={2} />
@@ -259,9 +259,9 @@ function ErrorDifferencePlot({ rows, disp, mean, ci, onPick }: {
         {points.map((r, i) => {
           const y = 70 + ((i * 37) % 82);
           const mWins = r.mMinusK < 0;
-          return <g key={r.matchKey} onClick={() => onPick(r.matchKey)} style={{ cursor: "pointer" }}><title>{disp.get(r.matchKey) ?? r.matchKey}: MScience error − Kalshi error {pctTxt(r.mMinusK)}. Click to inspect.</title><circle cx={x(r.mMinusK)} cy={y} r={5.5} fill={mWins ? "var(--client)" : r.mMinusK > 0 ? "var(--kalshi)" : "var(--plain)"} stroke="var(--surface)" strokeWidth={1.5} /></g>;
+          return <g key={r.matchKey} onClick={() => onPick(r.matchKey)} style={{ cursor: "pointer" }}><title>{disp.get(r.matchKey) ?? r.matchKey}: M Science error − Kalshi error {pctTxt(r.mMinusK)}. Click to inspect.</title><circle cx={x(r.mMinusK)} cy={y} r={5.5} fill={mWins ? "var(--client)" : r.mMinusK > 0 ? "var(--kalshi)" : "var(--plain)"} stroke="var(--surface)" strokeWidth={1.5} /></g>;
         })}
-        <text x={pad.l} y={h - 2} textAnchor="start" fontSize={11} fill="var(--client)">MScience closer</text><text x={w - pad.r} y={h - 2} textAnchor="end" fontSize={11} fill="var(--kalshi)">Kalshi closer</text>
+        <text x={pad.l} y={h - 2} textAnchor="start" fontSize={11} fill="var(--client)">M Science closer</text><text x={w - pad.r} y={h - 2} textAnchor="end" fontSize={11} fill="var(--kalshi)">Kalshi closer</text>
       </svg>}
       <figcaption>Dots are contracts, not estimate updates. Each dot averages the timestamped comparisons for that contract; the diamond and line are the paired mean and 95% confidence interval. Click a dot for contract details.</figcaption>
     </figure>
@@ -296,7 +296,7 @@ function NumbersTable({ g }: { g: GroupResult }) {
     <div className="mt-scroll" style={{ marginTop: 8, maxHeight: "none" }}>
       <table className="mt-table">
         <thead><tr><th>Side vs market</th><th className="num">Reports</th><th className="num">Avg gap in miss</th><th className="num">95% range</th><th className="num">p (average)</th><th className="num">p (ranked)</th><th className="num">Right side</th><th className="num">p (direction)</th></tr></thead>
-        <tbody>{line("MScience (M)", g.m)}{line("Consensus (C)", g.c)}</tbody>
+        <tbody>{line("M Science (M)", g.m)}{line("Consensus (C)", g.c)}</tbody>
       </table>
       <p className="muted" style={{ padding: "4px 8px" }}>Gap in miss = market miss minus the side&rsquo;s miss, as a share of the reported number; above 0 means the side was closer. p under 0.05 means unlikely to be luck. Mean gap between M and K: {pctTxt(g.meanGapMK)}.</p>
     </div>
@@ -319,7 +319,7 @@ function Dumbbell({ rows, disp, onPick }: { rows: Resid[]; disp: Map<string, str
     <div>
       <div ref={ref} style={{ maxHeight: 420, overflow: "auto" }}>
         {w > 0 && (
-          <svg width={w} height={H} role="img" aria-label="For each report, how far the market, MScience and the consensus were from the reported number, as a percentage of it">
+          <svg width={w} height={H} role="img" aria-label="For each report, how far the market, M Science and the consensus were from the reported number, as a percentage of it">
             {xt.map((t) => (
               <g key={t}><line x1={X(t)} x2={X(t)} y1={PAD.t} y2={H - PAD.b} stroke={t === 0 ? "var(--ink)" : "var(--grid)"} strokeWidth={t === 0 ? 1.5 : 1} />
                 <text x={X(t)} y={H - 12} textAnchor="middle" fontSize={11} fill="var(--muted)">{Math.round(t * 100)}%</text></g>
@@ -329,7 +329,7 @@ function Dumbbell({ rows, disp, onPick }: { rows: Resid[]; disp: Map<string, str
               const xs = [r.errK, r.errM, r.errC].filter((v): v is number => v !== null);
               return (
                 <g key={r.matchKey} onClick={() => onPick(r.matchKey)} style={{ cursor: "pointer" }}>
-                  <title>{disp.get(r.matchKey) ?? r.matchKey}: market {pctTxt(r.errK)}, MScience {pctTxt(r.errM)}{r.errC !== null ? `, consensus ${pctTxt(r.errC)}` : ""} (signed, vs reported)</title>
+                  <title>{disp.get(r.matchKey) ?? r.matchKey}: market {pctTxt(r.errK)}, M Science {pctTxt(r.errM)}{r.errC !== null ? `, consensus ${pctTxt(r.errC)}` : ""} (signed, vs reported)</title>
                   <line x1={X(Math.min(...xs))} x2={X(Math.max(...xs))} y1={y} y2={y} stroke="var(--axis)" strokeWidth={2} />
                   {r.errC !== null && <rect x={X(r.errC) - 4} y={y - 4} width={8} height={8} fill="var(--plain)" />}
                   <circle cx={X(r.errK)} cy={y} r={5} fill="var(--kalshi)" />
@@ -343,7 +343,7 @@ function Dumbbell({ rows, disp, onPick }: { rows: Resid[]; disp: Map<string, str
       </div>
       <div className="mt-legend" aria-label="Chart key">
         <span><i style={{ width: 10, height: 10, borderRadius: "50%", background: "var(--kalshi)" }} />● Market (K)</span>
-        <span><i style={{ width: 10, height: 10, background: "var(--client)", transform: "rotate(45deg)" }} />◆ MScience (M)</span>
+        <span><i style={{ width: 10, height: 10, background: "var(--client)", transform: "rotate(45deg)" }} />◆ M Science (M)</span>
         <span><i style={{ width: 9, height: 9, background: "var(--plain)" }} />■ Consensus (C)</span>
         <span><i style={{ width: 0, height: 12, borderLeft: "2px solid var(--ink)" }} />Reported (0% = exactly right)</span>
       </div>

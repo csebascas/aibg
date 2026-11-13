@@ -23,7 +23,7 @@ export function LadderDrill({ row, res, method, onClose }: { row: PipelineRow; r
   const strikes = fit.rows.map((x) => x.strike);
   const marks = [
     { key: "K", name: method === "median" ? "Option A median K" : "Option B PDF mean K", v: K, color: "var(--kalshi)", dash: "" },
-    { key: "M", name: "MScience M", v: M, color: "var(--client)", dash: "" },
+    { key: "M", name: "M Science M", v: M, color: "var(--client)", dash: "" },
     { key: "C", name: "Consensus C", v: C, color: "var(--plain)", dash: "4 3" },
     { key: "A", name: "Reported A", v: A, color: "var(--ink)", dash: "" },
   ].filter((m): m is typeof m & { v: number } => m.v !== null && Number.isFinite(m.v));
@@ -44,7 +44,7 @@ export function LadderDrill({ row, res, method, onClose }: { row: PipelineRow; r
         <h3 style={{ margin: 0 }}>6. The contract behind <code>{row.keyDisplay}</code></h3>
         <button className="btn" onClick={onClose}>Close</button>
       </div>
-      <p className="muted">Kalshi event <code>{k.eventTicker}</code> · prices read at {utc(k.T)} (the latest price at or before MScience published; nothing later) · selected method: {method === "median" ? "Option A 50% threshold" : "Option B PDF mean"} · fit quality R² {fit.r2 === null ? "–" : fit.r2.toFixed(2)}{k.flags.length ? ` · flags: ${k.flags.join(", ")}` : ""}</p>
+      <p className="muted">Kalshi event <code>{k.eventTicker}</code> · prices read at {utc(k.T)} (the latest price at or before M Science published; nothing later) · selected method: {method === "median" ? "Option A 50% threshold" : "Option B PDF mean"} · fit quality R² {fit.r2 === null ? "–" : fit.r2.toFixed(2)}{k.flags.length ? ` · flags: ${k.flags.join(", ")}` : ""}</p>
       <div className="mt-two">
       <div style={{ minWidth: 0 }}>
       <div ref={ref} style={{ position: "relative" }}>
@@ -81,7 +81,7 @@ export function LadderDrill({ row, res, method, onClose }: { row: PipelineRow; r
         <span><i style={{ width: 18, height: 0, borderTop: "2px dashed var(--kalshi)" }} />Fitted curve</span>
         {marks.map((m) => <span key={m.key}><i style={{ width: 0, height: 12, borderLeft: `3px ${m.dash ? "dashed" : "solid"} ${m.color}` }} />{m.name} {compact(m.v)}</span>)}
       </div>
-      <p className="muted" style={{ marginTop: 6 }}>Each dot is one &ldquo;above X?&rdquo; contract. The market&rsquo;s middle guess K sits where the curve crosses 50%. Orange is Kalshi, purple is MScience.</p>
+      <p className="muted" style={{ marginTop: 6 }}>Each dot is one &ldquo;above X?&rdquo; contract. The market&rsquo;s middle guess K sits where the curve crosses 50%. Orange is Kalshi, purple is M Science.</p>
       </div>
       <AtThatMoment row={row} />
       </div>

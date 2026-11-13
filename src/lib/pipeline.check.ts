@@ -70,6 +70,20 @@ ok(r.audit.all().some((x) => x.stage === "ingest") && r.audit.all().some((x) => 
 ok(r.tests.groups.length > 0, "tests ran");
 ok(r.leadTime.some((x) => x.window.label === "60–31" && x.rows.length > 0), "pipeline exposes ordered lead-time groups");
 
+// Several M Science revisions of one contract use different timestamps, but share one
+// immutable Kalshi ladder file. The loader must only be called once for that event.
+let revisionCalls = 0;
+const revisions = [
+  hdr,
+  line("AAA|Sales|2026|Q3", 100, 99, "103"),
+  "AAA|Sales|2026|Q3,2026-09-30,END_OF_QUARTER,2026-10-21 14:00,101,99,103,USD,T1",
+].join("\n");
+const revisionResult = await runPipeline(revisions, index, {
+  loadTicks: async (event) => { revisionCalls++; return ladder(mu[event.eventTicker], 5, vols[event.eventTicker]); },
+});
+ok(revisionResult.counts.scored === 2, "two separately timestamped revisions are both scored");
+ok(revisionCalls === 1, "one ladder read is shared by all revisions of an event");
+
 // header-only problem: every line rejected, nothing thrown
 const bad = await runPipeline("a,b\n1,2\n3,4", index, { loadTicks });
 ok(bad.rows.length === 2 && bad.rows.every((x) => x.status === "rejected") && bad.counts.matchRate === 0, "missing columns -> all rejected");

@@ -40,13 +40,24 @@ export async function runPipeline(csvText: string, index: MatchIndex, opts: Pipe
   const ingest = ingestMScienceCsv(csvText, audit);
   const selection = selectContracts(ingest.clean, index, audit, th);
 
-  // prices -> K, one matched row at a time (a failed load must not sink the batch)
+  // Prices -> K, one matched row at a time (a failed load must not sink the batch).
+  // M Science often publishes several revisions for a contract-quarter. Those rows
+  // need separate as-of calculations, but they all read the same immutable ladder.
+  const ladderCache = new Map<string, Promise<LadderTicks[]>>();
+  const loadForEvent = (event: IndexRow) => {
+    let pending = ladderCache.get(event.eventTicker);
+    if (!pending) {
+      pending = load(event);
+      ladderCache.set(event.eventTicker, pending);
+    }
+    return pending;
+  };
   const ks: KResult[] = [];
   const kByLine = new Map<number, KResult>();
   const failByLine = new Map<number, string>();
   for (const m of selection.matched) {
     try {
-      const k = estimateK(m, await load(m.event), audit, th);
+      const k = estimateK(m, await loadForEvent(m.event), audit, th);
       ks.push(k); kByLine.set(m.row.line, k);
     } catch (e) {
       // message only (ours or the store's), never CSV values

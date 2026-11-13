@@ -30,7 +30,7 @@ export function AtThatMoment({ row }: { row: PipelineRow }) {
               const isM = s.strike === nearM, isK = s.strike === nearK;
               return (
                 <tr key={s.marketTicker} className={isM || isK ? "sel" : undefined}>
-                  <td className="num"><b>{compact(s.strike)}</b>{isM && <span className="mt-chip mute" title="Strike nearest MScience's number"> ◆ M</span>}{isK && <span className="mt-chip mute" title="Strike nearest the market's K"> ● K</span>}</td>
+                  <td className="num"><b>{compact(s.strike)}</b>{isM && <span className="mt-chip mute" title="Strike nearest M Science's number"> ◆ M</span>}{isK && <span className="mt-chip mute" title="Strike nearest the market's K"> ● K</span>}</td>
                   <td className="num">{pct(f ? f.raw : s.p)}</td>
                   <td className="num">{f ? pct(f.clean) : "not used"}</td>
                   <td>{s.source === "none" ? "no price yet" : s.source === "mid" ? "bid/ask middle" : "last trade"}{s.stale && s.source !== "none" ? " (stale)" : ""}</td>
@@ -42,7 +42,7 @@ export function AtThatMoment({ row }: { row: PipelineRow }) {
           </tbody>
         </table>
       </div>
-      <p className="muted" style={{ marginTop: 4 }}>◆ M = strike nearest MScience&rsquo;s number {compact(row.row?.M)}; ● K = strike nearest the market&rsquo;s K {compact(k.K)}. Raw = price as seen; cleaned = nudged so the chances only fall as the strike rises. Age = time since that price. Traded = contracts traded up to then.</p>
+      <p className="muted" style={{ marginTop: 4 }}>◆ M = strike nearest M Science&rsquo;s number {compact(row.row?.M)}; ● K = strike nearest the market&rsquo;s K {compact(k.K)}. Raw = price as seen; cleaned = nudged so the chances only fall as the strike rises. Age = time since that price. Traded = contracts traded up to then.</p>
     </div>
   );
 }

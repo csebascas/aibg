@@ -29,8 +29,8 @@ export function HowWeGotK({ row, res, defaultOpen = false }: { row: PipelineRow;
   const reordered = moved.filter((x) => !(x.raw < 0.01 || x.raw > 0.99));
   const biggest = moved.reduce<typeof moved[number] | null>((b, x) => (!b || x.adjust > b.adjust ? x : b), null);
   const dateRule = r.dateOnly
-    ? `MScience gave only a date (${r.estimateDate}), so we use the last price at or before 23:59 New York time on the day before. Here that is ${utc(etWallToUnix(new Date(Date.parse(`${r.estimateDate}T00:00:00Z`) - 86400000).toISOString().slice(0, 10), 23, 59))}.`
-    : "MScience gave an exact time, so we use the last price at or before that moment. Nothing later is ever used.";
+    ? `M Science gave only a date (${r.estimateDate}), so we use the last price at or before 23:59 New York time on the day before. Here that is ${utc(etWallToUnix(new Date(Date.parse(`${r.estimateDate}T00:00:00Z`) - 86400000).toISOString().slice(0, 10), 23, 59))}.`
+    : "M Science gave an exact time, so we use the last price at or before that moment. Nothing later is ever used.";
   const lo = fit.rows.length ? Math.min(...fit.rows.map((x) => x.strike)) : null, hi = fit.rows.length ? Math.max(...fit.rows.map((x) => x.strike)) : null;
   const inRange = k.K !== null && lo !== null && hi !== null ? k.K >= lo && k.K <= hi : null;
   const nearC = r.C ? (k.K !== null ? Math.abs(k.K - r.C) / Math.abs(r.C) : null) : null;

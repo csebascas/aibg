@@ -51,8 +51,8 @@ function Candidate({ ev, metrics, defMetric, name, onDone }: {
       </details>
       {ev.definitionNote && <p className="muted" style={{ marginTop: 4 }}>Earlier note: {ev.definitionNote}</p>}
       <div className="mt-row" style={{ marginTop: 8 }}>
-        <label className="mt-row">MScience metric for this event
-          <select className="mt-in" value={metric} onChange={(e) => setMetric(e.target.value)} aria-label={`MScience metric for ${ev.eventTicker}`}>
+        <label className="mt-row">M Science metric for this event
+          <select className="mt-in" value={metric} onChange={(e) => setMetric(e.target.value)} aria-label={`M Science metric for ${ev.eventTicker}`}>
             {metrics.map((m) => <option key={m} value={m}>{m}</option>)}
           </select>
         </label>
@@ -155,7 +155,7 @@ export function Decisions({ res, name, onName, onChanged }: {
       <details style={{ marginBottom: 8 }}>
         <summary>What am I checking?</summary>
         <p style={{ marginTop: 6 }}>
-          <b>Does Kalshi settle on the same number as MScience reports?</b> For example GAAP vs adjusted profit, total vs one segment, or units vs revenue. Read the rules text. If the two differ, click Reject and say why. If you are unsure, leave it.
+          <b>Does Kalshi settle on the same number as M Science reports?</b> For example GAAP vs adjusted profit, total vs one segment, or units vs revenue. Read the rules text. If the two differ, click Reject and say why. If you are unsure, leave it.
         </p>
       </details>
       <label className="mt-row" style={{ marginBottom: 8 }}>Your name for the log

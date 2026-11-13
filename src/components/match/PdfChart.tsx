@@ -13,7 +13,7 @@ export function marksOf(row: PipelineRow) {
   const r = row.row, k = row.k;
   return [
     { key: "K", name: "Market K", v: k?.K ?? null, color: "var(--kalshi)", dash: "" },
-    { key: "M", name: "MScience M", v: r?.M ?? null, color: "var(--client)", dash: "" },
+    { key: "M", name: "M Science M", v: r?.M ?? null, color: "var(--client)", dash: "" },
     { key: "C", name: "Consensus C", v: r?.C ?? null, color: "var(--plain)", dash: "4 3" },
     { key: "A", name: "Reported A", v: r?.A ?? null, color: "var(--ink)", dash: "" },
   ].filter((m): m is typeof m & { v: number } => m.v !== null && Number.isFinite(m.v));

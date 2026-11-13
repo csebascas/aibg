@@ -6,6 +6,7 @@ import { Decisions } from "./Decisions";
 import { Refresh, type RefreshState } from "./Refresh";
 import { idxCatalog, idxJob, idxRefresh, idxStatus, tickersOf } from "./idxApi";
 import { LadderDrill } from "./LadderDrill";
+import { ContractWorkbench } from "./ContractWorkbench";
 import { ReviewQueue } from "./ReviewQueue";
 import { type KMethod, type Split, Results } from "./Results";
 import { type Filter, Summary } from "./Summary";
@@ -116,8 +117,12 @@ export function MatchPage() {
       {res && (
         <>
           <Summary res={res} filter={filter} onFilter={setFilter} onTrace={trace} traceKey={res.rows.find((r) => r.keyDisplay === traceKey)?.key ?? traceKey} />
-          <Results res={res} split={split} onSplit={setSplit} method={method} onMethod={setMethod} onTrace={(k) => { const r = res.rows.find((x) => x.key === k); setTraceKey(r?.keyDisplay ?? k); }}
-            onDrill={setDrillKey} traceKey={res.rows.find((r) => r.keyDisplay === traceKey)?.key ?? traceKey} />
+          <ContractWorkbench res={res} onOpen={(key) => { const row = res.rows.find((r) => r.key === key); setTraceKey(row?.keyDisplay ?? key); setDrillKey(key); }} />
+          <details className="mt-advanced">
+            <summary>Analysis and methodology</summary>
+            <Results res={res} split={split} onSplit={setSplit} method={method} onMethod={setMethod} onTrace={(k) => { const r = res.rows.find((x) => x.key === k); setTraceKey(r?.keyDisplay ?? k); }}
+              onDrill={setDrillKey} traceKey={res.rows.find((r) => r.keyDisplay === traceKey)?.key ?? traceKey} />
+          </details>
           {drillRow && <LadderDrill row={drillRow} res={res} method={method} onClose={() => setDrillKey(null)} />}
         </>
       )}

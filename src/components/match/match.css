@@ -72,6 +72,17 @@
 @media (max-width: 560px) { .mt-model-grid { grid-template-columns: 1fr; } }
 @media (max-width: 560px) { .mt-callout-row { align-items: start; flex-direction: column; gap: 10px; } .mt-n-callout { text-align: left; } .mt-hypothesis { grid-template-columns: 1fr; gap: 3px; } }
 .mt-two > div { min-width: 0; }
+.mt-workbench { border: 1px solid var(--border); border-radius: 12px; background: var(--surface); overflow: hidden; }
+.mt-workbench-head { display: flex; justify-content: space-between; gap: 20px; padding: 18px 20px 12px; border-bottom: 1px solid var(--grid); }
+.mt-workbench-head h3 { margin: 2px 0 5px; font-size: 20px; }
+.mt-workbench-head p { margin: 0; }
+.mt-eyebrow { color: var(--kalshi); font-size: 11px; font-weight: 800; letter-spacing: .08em; text-transform: uppercase; }
+.mt-workbench-count { display: grid; align-content: center; text-align: right; font-size: 28px; font-variant-numeric: tabular-nums; }
+.mt-workbench-count small { color: var(--muted); font-size: 11px; font-weight: 500; }
+.mt-workbench-tools { display: flex; justify-content: space-between; gap: 10px; padding: 10px 14px; background: var(--surface-2); }
+.mt-workbench-tools .mt-in { min-width: min(340px, 100%); }
+.mt-workbench-table { margin: 0; border: 0; border-radius: 0; max-height: 480px; }
+@media (max-width: 680px) { .mt-workbench-head, .mt-workbench-tools { display: grid; } .mt-workbench-count { text-align: left; } }
 .mt-moment .mt-scroll { max-height: 320px; }
 .mt-how { border: 1px solid var(--border); border-radius: 8px; padding: 8px 12px; background: var(--surface); margin-top: 10px; }
 .mt-how summary { cursor: pointer; }

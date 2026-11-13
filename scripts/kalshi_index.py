@@ -346,7 +346,14 @@ def cmd_update(a):
     kept = 0
     for r in (old["rows"] if old else []):
         if r["labelStatus"] in ("APPROVED", "REJECTED"):
-            new[r["eventTicker"]] = r  # human decisions are never overwritten, even if the event left the store
+            # Preserve the human decision, but refresh public metadata (especially
+            # reportTs) from the newly parsed local contract store.
+            fresh = new.get(r["eventTicker"])
+            if fresh is None:
+                new[r["eventTicker"]] = r  # event genuinely left the store
+            else:
+                for key in ("matchKey", "metric", "fiscalYear", "fiscalQuarter", "labelSource", "labelStatus", "reviewedBy", "reviewedAt", "definitionNote"):
+                    fresh[key] = r.get(key)
             kept += 1
     print(f"kept {kept} reviewed row(s) unchanged")
     write_index(list(new.values()))
