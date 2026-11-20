@@ -1,4 +1,5 @@
 import { median } from "./estimateStats";
+import type { KFlag } from "./kEstimate";
 import { estimateLeadTime, leadTimeLabel, percentageError, type LeadTimeExcluded, type LeadTimeWindow, type MkInput } from "./mkTests";
 
 const PERIODS = [
@@ -98,4 +99,145 @@ export function threePeriodSummary(inputs: MkInput[]): ThreePeriodSummary {
   });
   const early = summarize(0);
   return { periods: [early, summarize(1, early), summarize(2, early)], excluded };
+}
+
+const BLOCKING_FLAGS = ["LOW_QUALITY", "INVERTED", "OUT_OF_LADDER"] as const;
+
+export type PortfolioExclusionReason = (typeof BLOCKING_FLAGS)[number]
+  | "REPORTED" | "MISSING_EVENT_TICKER" | "MISSING_ESTIMATE_TIME" | "TOO_LATE"
+  | "INVALID_M" | "INVALID_K" | "INVALID_SIGMA_K" | "INVALID_VOLUME"
+  | "NO_DIVERGENCE" | "SUPERSEDED";
+
+export interface PortfolioExclusion {
+  matchKey: string;
+  eventTicker: string | null;
+  estimateTs: number | null;
+  reasons: PortfolioExclusionReason[];
+  warnings: KFlag[];
+}
+
+export interface PortfolioCandidate {
+  matchKey: string;
+  eventTicker: string;
+  estimateTs: number;
+  direction: "above" | "below";
+  signalZ: number;
+  /** Consensus minus K, in the same units as K. */
+  consensusDivergence: number | null;
+  consensusAgreement: "agrees" | "disagrees" | "neutral" | "missing";
+  /** Cumulative contracts traded across the event ladder at publication. */
+  volume: number;
+  capacityContracts: number;
+  /** Capacity proxy using the $1 maximum payout per contract. */
+  capacityDollars: number;
+  upsideProxyDollars: number;
+  warnings: KFlag[];
+}
+
+interface PortfolioOptions {
+  /** Fraction of cumulative as-of volume used in the capacity proxy. */
+  participationRate: number;
+  limit: number;
+}
+
+export interface PortfolioResult {
+  candidates: PortfolioCandidate[];
+  exclusions: PortfolioExclusion[];
+  /** Totals across the selected candidates after event deduplication and the limit. */
+  totals: {
+    capacityContracts: number;
+    capacityDollars: number;
+    upsideProxyDollars: number;
+    consensusConfirmed: number;
+  };
+}
+
+const finite = (value: number | null | undefined): value is number => typeof value === "number" && Number.isFinite(value);
+
+function assessCandidate(row: MkInput, participationRate: number): PortfolioCandidate | PortfolioExclusion {
+  const { matchKey, M, C, K, sigmaK, volume } = row;
+  const eventTicker = row.eventTicker?.trim() ? row.eventTicker : null;
+  const estimateTs = finite(row.estimateTs) ? row.estimateTs : null;
+  const hasM = finite(M);
+  const hasK = finite(K);
+  const hasSpread = finite(sigmaK) && sigmaK > 0;
+  const hasVolume = finite(volume) && volume > 0;
+  const days = estimateLeadTime(row);
+  const reasons: PortfolioExclusionReason[] = [];
+  if (row.A !== null) reasons.push("REPORTED");
+  if (eventTicker === null) reasons.push("MISSING_EVENT_TICKER");
+  if (estimateTs === null) reasons.push("MISSING_ESTIMATE_TIME");
+  if (days !== null && days < 3) reasons.push("TOO_LATE");
+  if (!hasM) reasons.push("INVALID_M");
+  if (!hasK) reasons.push("INVALID_K");
+  if (!hasSpread) reasons.push("INVALID_SIGMA_K");
+  if (!hasVolume) reasons.push("INVALID_VOLUME");
+  if (hasM && hasK && M === K) reasons.push("NO_DIVERGENCE");
+
+  const flags = new Set(row.flags);
+  if (row.snapshotQuality === "low") flags.add("LOW_QUALITY");
+  for (const flag of BLOCKING_FLAGS) {
+    if (flags.delete(flag)) reasons.push(flag);
+  }
+  const warnings = [...flags];
+
+  if (eventTicker === null || estimateTs === null || !hasK || !hasSpread || !hasVolume || reasons.length) {
+    return { matchKey, eventTicker, estimateTs, reasons, warnings };
+  }
+
+  const divergence = M - K;
+  const direction = divergence > 0 ? "above" : "below";
+  const signalZ = Math.abs(divergence) / sigmaK;
+  const consensusDivergence = finite(C) ? C - K : null;
+  let consensusAgreement: PortfolioCandidate["consensusAgreement"] = "missing";
+  if (consensusDivergence !== null) {
+    if (consensusDivergence === 0) consensusAgreement = "neutral";
+    else consensusAgreement = Math.sign(consensusDivergence) === Math.sign(divergence) ? "agrees" : "disagrees";
+  }
+
+  const capacityContracts = Math.floor(volume * participationRate);
+  // Each binary contract has a maximum payout of $1.
+  const capacityDollars = capacityContracts;
+  const upsideProxyDollars = capacityDollars * Math.min(1, signalZ / 2);
+  return {
+    matchKey, eventTicker, estimateTs, direction, signalZ, consensusDivergence, consensusAgreement,
+    volume, capacityContracts, capacityDollars, upsideProxyDollars, warnings,
+  };
+}
+
+function superseded({ matchKey, eventTicker, estimateTs, warnings }: PortfolioCandidate): PortfolioExclusion {
+  return { matchKey, eventTicker, estimateTs, reasons: ["SUPERSEDED"], warnings };
+}
+
+/** Rank the newest eligible publication snapshot per event by the volume-based upside proxy. */
+export function buildPortfolio(inputs: MkInput[], { participationRate, limit }: PortfolioOptions): PortfolioResult {
+  const newestByEvent = new Map<string, PortfolioCandidate>();
+  const exclusions: PortfolioExclusion[] = [];
+  for (const row of inputs) {
+    const candidate = assessCandidate(row, participationRate);
+    if ("reasons" in candidate) {
+      exclusions.push(candidate);
+      continue;
+    }
+
+    const previous = newestByEvent.get(candidate.eventTicker);
+    if (!previous || candidate.estimateTs > previous.estimateTs) {
+      newestByEvent.set(candidate.eventTicker, candidate);
+      if (previous) exclusions.push(superseded(previous));
+    } else {
+      exclusions.push(superseded(candidate));
+    }
+  }
+
+  const candidates = [...newestByEvent.values()]
+    .sort((a, b) => b.upsideProxyDollars - a.upsideProxyDollars || b.signalZ - a.signalZ)
+    .slice(0, Math.max(0, limit));
+  const totals = { capacityContracts: 0, capacityDollars: 0, upsideProxyDollars: 0, consensusConfirmed: 0 };
+  for (const candidate of candidates) {
+    totals.capacityContracts += candidate.capacityContracts;
+    totals.capacityDollars += candidate.capacityDollars;
+    totals.upsideProxyDollars += candidate.upsideProxyDollars;
+    if (candidate.consensusAgreement === "agrees") totals.consensusConfirmed++;
+  }
+  return { candidates, exclusions, totals };
 }

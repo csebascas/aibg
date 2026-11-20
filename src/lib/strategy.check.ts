@@ -1,7 +1,7 @@
-// Synthetic estimates exercise the timing summary without loading client data or market prices.
+// Synthetic estimates exercise the strategy without loading client data or market prices.
 import assert from "node:assert/strict";
 import type { MkInput } from "./mkTests";
-import { threePeriodSummary } from "./strategy";
+import { buildPortfolio, threePeriodSummary, type PortfolioExclusionReason } from "./strategy";
 
 const reportTs = Date.UTC(2026, 9, 20) / 1000;
 const input = (matchKey: string, days: number, M: number, C: number | null, K: number | null): MkInput => ({
@@ -74,4 +74,87 @@ for (const period of zeroOrMissingEarly.slice(1)) {
     assert.deepEqual(source.changeFromEarly, { mean: null, median: null }, "no change is calculable from zero or missing Early APE");
   }
 }
+const openEstimate = (eventTicker: string, overrides: Partial<MkInput> = {}): MkInput => ({
+  ...input(eventTicker, 3, 110, 105, 100),
+  eventTicker, A: null, sigmaK: 10, volume: 139, snapshotQuality: "ok", ...overrides,
+});
+const options = { participationRate: 0.05, limit: 10 };
+
+const signals = buildPortfolio([
+  openEstimate("above", { flags: ["POOR_FIT", "FEW_STRIKES", "SANITY_RANGE", "SANITY_C"] }),
+  openEstimate("below", { M: 70, C: 105, volume: 300 }),
+  openEstimate("neutral", { M: 75, C: 100, volume: 70 }),
+  openEstimate("missing", { M: 80, C: null, volume: 1, reportTs: null }),
+], options);
+assert.deepEqual(signals.candidates.map((candidate) => candidate.eventTicker), ["below", "neutral", "above", "missing"],
+  "rank by upside proxy, using normalized divergence for ties");
+const [below, neutral, above, missing] = signals.candidates;
+assert.deepEqual(signals.candidates.map(({ direction, signalZ, consensusDivergence, consensusAgreement }) =>
+  [direction, signalZ, consensusDivergence, consensusAgreement]), [
+  ["below", 3, 5, "disagrees"],
+  ["below", 2.5, 0, "neutral"],
+  ["above", 1, 5, "agrees"],
+  ["below", 2, null, "missing"],
+]);
+assert.deepEqual(signals.candidates.map(({ volume, capacityContracts, capacityDollars, upsideProxyDollars }) =>
+  [volume, capacityContracts, capacityDollars, upsideProxyDollars]), [
+  [300, 15, 15, 15],
+  [70, 3, 3, 3],
+  [139, 6, 6, 3],
+  [1, 0, 0, 0],
+], "floor participation size before applying the capped proxy");
+assert.deepEqual(above.warnings, ["POOR_FIT", "FEW_STRIKES", "SANITY_RANGE", "SANITY_C"]);
+assert.deepEqual([below.warnings, neutral.warnings, missing.warnings], [[], [], []]);
+assert.deepEqual(signals.totals, { capacityContracts: 24, capacityDollars: 24, upsideProxyDollars: 21, consensusConfirmed: 1 });
+assert.deepEqual(signals.exclusions, []);
+
+const ranked = buildPortfolio([
+  openEstimate("revised", { matchKey: "old", estimateTs: reportTs - 6 * 86400, M: 140, volume: 1000 }),
+  openEstimate("stronger", { M: 130, C: 150, volume: 200 }),
+  openEstimate("revised", { matchKey: "new", estimateTs: reportTs - 4 * 86400, volume: 90 }),
+  openEstimate("revised", { matchKey: "low quality", snapshotQuality: "low" }),
+  openEstimate("revised", { matchKey: "mid", estimateTs: reportTs - 5 * 86400 }),
+  openEstimate("outside top N", { M: 95, volume: 30 }),
+], { participationRate: 0.1, limit: 2 });
+assert.deepEqual(ranked.candidates.map(({ matchKey, volume }) => [matchKey, volume]), [["stronger", 200], ["new", 90]],
+  "use the newest eligible revision's own signal and volume before ranking and limiting");
+assert.deepEqual(ranked.totals, { capacityContracts: 29, capacityDollars: 29, upsideProxyDollars: 24.5, consensusConfirmed: 2 },
+  "only the selected candidates contribute to the totals");
+assert.deepEqual(new Map(ranked.exclusions.map(({ matchKey, reasons }) => [matchKey, reasons])), new Map([
+  ["old", ["SUPERSEDED"]],
+  ["low quality", ["LOW_QUALITY"]],
+  ["mid", ["SUPERSEDED"]],
+]));
+
+const exclusionCases: [string, Partial<MkInput>, PortfolioExclusionReason[]][] = [
+  ["reported", { A: 0 }, ["REPORTED"]],
+  ["missing market", { K: null }, ["INVALID_K"]],
+  ["invalid market", { K: Infinity }, ["INVALID_K"]],
+  ["missing spread", { sigmaK: null }, ["INVALID_SIGMA_K"]],
+  ["zero spread", { sigmaK: 0 }, ["INVALID_SIGMA_K"]],
+  ["negative spread", { sigmaK: -5 }, ["INVALID_SIGMA_K"]],
+  ["invalid spread", { sigmaK: Infinity }, ["INVALID_SIGMA_K"]],
+  ["missing volume", { volume: undefined }, ["INVALID_VOLUME"]],
+  ["zero volume", { volume: 0 }, ["INVALID_VOLUME"]],
+  ["negative volume", { volume: -1 }, ["INVALID_VOLUME"]],
+  ["invalid volume", { volume: NaN }, ["INVALID_VOLUME"]],
+  ["flat signal", { M: 100 }, ["NO_DIVERGENCE"]],
+  ["invalid estimate", { M: NaN }, ["INVALID_M"]],
+  ["low quality flag", { flags: ["LOW_QUALITY"] }, ["LOW_QUALITY"]],
+  ["inverted fit", { flags: ["INVERTED"] }, ["INVERTED"]],
+  ["outside ladder", { flags: ["OUT_OF_LADDER"] }, ["OUT_OF_LADDER"]],
+  ["multiple blocking flags", { flags: ["LOW_QUALITY", "INVERTED", "OUT_OF_LADDER", "POOR_FIT"], snapshotQuality: "low" },
+    ["LOW_QUALITY", "INVERTED", "OUT_OF_LADDER"]],
+  ["missing event ticker", { eventTicker: undefined }, ["MISSING_EVENT_TICKER"]],
+  ["missing snapshot time", { estimateTs: null }, ["MISSING_ESTIMATE_TIME"]],
+  ["less than three days", { estimateTs: reportTs - 2.99 * 86400 }, ["TOO_LATE"]],
+];
+const excluded = buildPortfolio(exclusionCases.map(([name, overrides]) => openEstimate(name, overrides)), options);
+assert.deepEqual(excluded.candidates, []);
+assert.deepEqual(new Map(excluded.exclusions.map(({ matchKey, reasons }) => [matchKey, reasons])),
+  new Map(exclusionCases.map(([name, , reasons]) => [name, reasons])),
+  "list all applicable reasons for ineligible snapshots");
+assert.deepEqual(excluded.exclusions.find(({ matchKey }) => matchKey === "multiple blocking flags")?.warnings, ["POOR_FIT"]);
+assert.deepEqual(excluded.totals, { capacityContracts: 0, capacityDollars: 0, upsideProxyDollars: 0, consensusConfirmed: 0 });
+
 console.log("strategy.check: all passed");
