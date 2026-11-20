@@ -14,6 +14,8 @@ export interface MkInput {
   tier: MkTier;
   /** Exact effective timestamp used for the contemporaneous Kalshi snapshot. */
   estimateTs?: number | null;
+  /** Publication instant, or the UTC calendar date when only a date is known. */
+  publicationTs?: number | null;
   /** Public report-day timestamp; null means this snapshot cannot enter a lead-time window. */
   reportTs?: number | null;
   M: number;
@@ -28,6 +30,7 @@ export interface MkInput {
   eventTicker?: string;
   /** Public settlement evidence for portfolio eligibility, independent of the uploaded A. */
   eventSettled?: boolean;
+  eventClosedAtRun?: boolean;
   /** Contracts traded across the event ladder by the as-of timestamp. */
   volume?: number;
   flags?: readonly KFlag[];
@@ -40,7 +43,7 @@ export interface Resid {
   vol: MkVol | null;
   /** Calendar days from the estimate snapshot to the public report day; null when its date is unavailable. */
   daysBeforeReport: number | null;
-  /** (X - A) / A */
+  /** (X - A) / |A|. Positive means forecast above actual. */
   errM: number; errK: number; errC: number | null;
   absErrM: number; absErrK: number; absErrC: number | null;
   /** absErrK - absErrM. Positive = MScience was closer than the market. */
@@ -53,10 +56,10 @@ export interface Resid {
   /** (A - K) / sigmaK: how many market spreads the truth landed from the market's middle guess. */
   zA: number | null;
   /** (M - K) / K */
-  gapMK: number;
+  gapMK: number | null;
   gapCK: number | null;
   /** Direction signs (-1, 0, 1) of M - K, C - K and A - K. */
-  sgnM: number; sgnC: number | null; sgnA: number;
+  sgnM: number; sgnC: number | null; sgnA: number; sgnAForC: number | null;
   /** Number of timestamped MScience/Kalshi comparisons averaged into this contract result. */
   updates: number;
 }
@@ -67,11 +70,12 @@ const sgn = (x: number) => (x > 0 ? 1 : x < 0 ? -1 : 0);
 const fin = (x: number | null | undefined): x is number => typeof x === "number" && Number.isFinite(x);
 
 export function percentageError(estimate: number, actual: number): number {
-  return (estimate - actual) / actual;
+  return (estimate - actual) / Math.abs(actual);
 }
 
-export function estimateLeadTime({ estimateTs, reportTs }: Pick<MkInput, "estimateTs" | "reportTs">): number | null {
-  return fin(estimateTs) && fin(reportTs) ? (reportTs - estimateTs) / 86400 : null;
+export function estimateLeadTime({ publicationTs, estimateTs, reportTs }: Pick<MkInput, "publicationTs" | "estimateTs" | "reportTs">): number | null {
+  const publication = publicationTs ?? estimateTs;
+  return fin(publication) && fin(reportTs) ? (reportTs - publication) / 86400 : null;
 }
 
 /** Residuals for every row that has what it needs (M, K, and a non-zero reported A). Others are listed, never dropped silently. */
@@ -82,7 +86,6 @@ export function residuals(inputs: MkInput[]): { rows: Resid[]; excluded: Exclude
     if (!fin(A)) { excluded.push({ matchKey: r.matchKey, reason: "not reported yet" }); continue; }
     if (A === 0) { excluded.push({ matchKey: r.matchKey, reason: "reported number is 0 (percent error undefined)" }); continue; }
     if (!fin(r.K)) { excluded.push({ matchKey: r.matchKey, reason: "no market middle guess" }); continue; }
-    if (r.K === 0) { excluded.push({ matchKey: r.matchKey, reason: "market middle guess is 0 (gap undefined)" }); continue; }
     if (!fin(r.M)) { excluded.push({ matchKey: r.matchKey, reason: "no MScience estimate" }); continue; }
     const err = (x: number) => percentageError(x, A);
     const errM = err(r.M), errK = err(r.K), errC = fin(r.C) ? err(r.C) : null;
@@ -94,8 +97,8 @@ export function residuals(inputs: MkInput[]): { rows: Resid[]; excluded: Exclude
       d: absErrK - absErrM, dC: absErrC === null ? null : absErrK - absErrC,
       mMinusK: absErrM - absErrK,
       zA: fin(r.sigmaK) && r.sigmaK > 0 ? (A - r.K) / r.sigmaK : null,
-      gapMK: (r.M - r.K) / r.K, gapCK: errC === null ? null : (r.C! - r.K) / r.K,
-      sgnM: sgn(r.M - r.K), sgnC: fin(r.C) ? sgn(r.C - r.K) : null, sgnA: sgn(A - r.K),
+      gapMK: r.K === 0 ? null : (r.M - r.K) / r.K, gapCK: r.K === 0 || errC === null ? null : (r.C! - r.K) / r.K,
+      sgnM: sgn(r.M - r.K), sgnC: fin(r.C) ? sgn(r.C - r.K) : null, sgnA: sgn(A - r.K), sgnAForC: errC === null ? null : sgn(A - r.K),
       updates: 1,
     });
   }
@@ -116,14 +119,17 @@ export function aggregateContracts(snapshots: Resid[]): Resid[] {
     const withC = g.filter((r) => r.errC !== null);
     const errC = withC.length ? avg(withC, "errC") : null;
     const absErrM = avg(g, "absErrM"), absErrK = avg(g, "absErrK"), absErrC = withC.length ? avg(withC, "absErrC") : null;
+    const pairedErrK = withC.length ? avg(withC, "errK") : null;
+    const withGap = g.filter(r => r.gapMK !== null);
+    const withConsensusGap = withC.filter(r => r.gapCK !== null);
     const z = g.filter((r) => r.zA !== null);
     return {
       matchKey: first.matchKey, tier: first.tier, vol: g.filter((r) => r.vol === "HIGH_VOL").length * 2 >= g.length ? "HIGH_VOL" : "LOW_VOL",
       daysBeforeReport: (() => { const timed = g.filter((r) => r.daysBeforeReport !== null); return timed.length ? avg(timed, "daysBeforeReport") : null; })(),
       errM, errK, errC, absErrM, absErrK, absErrC, d: absErrK - absErrM, mMinusK: absErrM - absErrK,
-      dC: absErrC === null ? null : absErrK - absErrC, zA: z.length ? avg(z, "zA") : null,
-      gapMK: avg(g, "gapMK"), gapCK: withC.length ? avg(withC, "gapCK") : null,
-      sgnM: sgn(errM - errK), sgnC: errC === null ? null : sgn(errC - errK), sgnA: sgn(-errK), updates: g.length,
+      dC: withC.length ? avg(withC, "dC") : null, zA: z.length ? avg(z, "zA") : null,
+      gapMK: withGap.length ? avg(withGap, "gapMK") : null, gapCK: withConsensusGap.length ? avg(withConsensusGap, "gapCK") : null,
+      sgnM: sgn(errM - errK), sgnC: errC === null || pairedErrK === null ? null : sgn(errC - pairedErrK), sgnA: sgn(-errK), sgnAForC: pairedErrK === null ? null : sgn(-pairedErrK), updates: g.length,
     };
   });
 }
@@ -343,9 +349,9 @@ export interface Direction {
 }
 
 /** Did the estimate lean the same way from the market as the truth did? Exact binomial test against a coin flip. */
-export function directionTest(est: (number | null)[], truth: number[]): Direction {
+export function directionTest(est: (number | null)[], truth: (number | null)[]): Direction {
   let n = 0, hits = 0;
-  est.forEach((s, i) => { if (s !== null && s !== 0 && truth[i] !== 0) { n++; if (s === truth[i]) hits++; } });
+  est.forEach((s, i) => { if (s !== null && s !== 0 && truth[i] != null && truth[i] !== 0) { n++; if (s === truth[i]) hits++; } });
   const nSkipped = est.length - n;
   return { n, nSkipped, tooFew: n < 2, hint: n < HINT_BELOW, hits, rate: n ? hits / n : null, p: n ? signTestP(hits, n - hits) : null };
 }
@@ -403,7 +409,7 @@ function sideTests(side: "M" | "C", rows: Resid[]): SideTests {
   const use = rows.filter((r) => (side === "M" ? true : r.dC !== null));
   const d = use.map((r) => (side === "M" ? r.d : r.dC!));
   const est = use.map((r) => (side === "M" ? r.sgnM : r.sgnC));
-  const paired = pairedT(d), w = wilcoxon(d), dir = directionTest(est, use.map((r) => r.sgnA));
+  const paired = pairedT(d), w = wilcoxon(d), dir = directionTest(est, use.map((r) => side === "C" ? r.sgnAForC : r.sgnA));
   return {
     side, n: use.length, paired, wilcoxon: w, direction: dir, medianD: d.length ? median(d) : null,
     plain: { paired: pairedLine(side, paired), wilcoxon: wilcoxonLine(side, w), direction: directionLine(side, dir) },
@@ -411,10 +417,11 @@ function sideTests(side: "M" | "C", rows: Resid[]): SideTests {
 }
 
 export function groupResult(label: string, rows: Resid[], tier: MkTier | "all", vol: "all" | "HIGH_VOL"): GroupResult {
+  const gaps = rows.flatMap(r => r.gapMK === null ? [] : [r.gapMK]);
   const zs = rows.filter((r) => r.zA !== null).map((r) => Math.abs(r.zA!));
   return {
     label, tier, vol, n: rows.length, m: sideTests("M", rows), c: sideTests("C", rows),
-    medianAbsZ: zs.length ? median(zs) : null, meanGapMK: rows.length ? mean(rows.map((r) => r.gapMK)) : null,
+    medianAbsZ: zs.length ? median(zs) : null, meanGapMK: gaps.length ? mean(gaps) : null,
   };
 }
 

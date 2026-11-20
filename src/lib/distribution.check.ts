@@ -54,3 +54,5 @@ const s = toSurvival([{ strike: 10, p: 0.2, weight: 1 }, { strike: 20, p: 0.5, w
 ok(near(s[0].p, 1) && near(s[1].p, 1 - 0.2 / 1.2) && near(s[2].p, 0.5 / 1.2), "RANGE overround removed, tail sums");
 
 console.log("distribution.check: all passed");
+
+ok(medianFromSurvival([1, 2, 3], [.5, .5, .5]) === null, "flat 50% ladder cannot identify a unique market median");

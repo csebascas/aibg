@@ -86,6 +86,7 @@ export function probitFit(rows: { strike: number; clean: number }[]): { slope: n
 /** Strike where S crosses 0.5 (linear between rungs); null when 0.5 is outside the ladder. `s` must be non-increasing. */
 export function medianFromSurvival(strikes: number[], s: number[]): number | null {
   if (s.length < 2 || s[0] < 0.5 || s[s.length - 1] > 0.5) return null;
+  if (s[0] === 0.5 && s[s.length - 1] === 0.5) return null;
   for (let i = 1; i < s.length; i++) {
     if (s[i] <= 0.5) {
       if (s[i - 1] === s[i]) return strikes[i - 1]; // flat plateau exactly at 0.5

@@ -59,6 +59,8 @@ ok(selectContracts([rawPeriod], index, new AuditLog("t")).matched.length === 1, 
 // The company report date—not a delayed market settlement—is the fiscal-period anchor.
 const delayedSettlement = parseMatchIndex({ version: "v", builtAt: "x", rows: [{ ...ev("E-DELAY", "DELAY", "Revenue", "2027-03-05", [80, 90]), reportTs: day("2026-10-20") }] });
 ok(selectContracts([{ ...row("DELAY", "Revenue", "2026-09-30", 85), line: 99 }], delayedSettlement, new AuditLog("t")).matched.length === 1, "report timestamp takes precedence over delayed settlement for fiscal-window validation");
+const reportDay = { ...row("DELAY", "Revenue", "2026-09-30", 85), estimateDate: "2026-10-20" };
+ok(selectContracts([reportDay], delayedSettlement, new AuditLog("t")).blocked[0]?.rule === "on_or_after_report", "report-day publication blocked even with delayed settlement and previous-day quote");
 ok(rule("TSLA|Deliveries|2026|Q3")[0] === "BLOCKED:one_to_one", "duplicate approved events blocked, none picked");
 ok(rule("HOOD|Gold Subscribers|2026|Q3")[0] === "FLAGGED:pending_review" && r.pendingReview.some((x) => x.parts.ticker === "HOOD"), "PROPOSED never joins");
 ok(rule("AUTO|Total Deliveries|2026|Q3")[0] === "ACCEPTED:auto_exact_key" && r.matched.some((x) => x.event.eventTicker === "E-AUTO"), "unique exact unlabelled Kalshi phrase auto-matches");

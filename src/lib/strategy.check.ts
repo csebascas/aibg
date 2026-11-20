@@ -49,15 +49,20 @@ assert.equal(late.mMinusC.meanD, null, "no shared revisions leave the comparison
 assert.deepEqual(early.m.changeFromEarly, { mean: null, median: null });
 assert.deepEqual([mid.m.n, mid.c.n, mid.k.n], [2, 1, 2]);
 near(mid.m.mean, 0.15, "a contract can count again in another period");
-near(mid.m.changeFromEarly.mean, -0.4, "Mid mean change is the error difference divided by Early mean APE");
+near(mid.m.changeFromEarly.mean, -0.25, "Mid mean change is the error difference divided by Early mean APE");
 near(mid.m.changeFromEarly.median, -0.25, "median change uses Early median APE");
-near(mid.c.changeFromEarly.mean, 0.5, "consensus change uses its own baseline");
-near(mid.k.changeFromEarly.mean, -1 / 6, "Kalshi change uses its own baseline");
+near(mid.c.changeFromEarly.mean, -1 / 3, "consensus change uses its own baseline");
+near(mid.k.changeFromEarly.mean, -0.75, "Kalshi change uses its own baseline");
 assert.deepEqual([late.m.n, late.c.n, late.k.n], [2, 0, 2]);
-near(late.m.changeFromEarly.mean, 1, "Late mean change can be positive");
+near(late.m.changeFromEarly.mean, 1.5, "Late mean change can be positive");
 near(late.k.mean, 0.5, "a finite zero Kalshi estimate has defined APE");
-assert.deepEqual(late.c, { n: 0, mean: null, median: null, changeFromEarly: { mean: null, median: null } });
+assert.equal(late.c.n, 0);
+assert.deepEqual(late.c.changeFromEarly, { mean: null, median: null });
+assert.equal(late.m.earlyMinusCurrent.n, 2);
+near(late.m.earlyMinusCurrent.meanD, -0.3, "early minus late uses identical contract sets");
 
+const dated = threePeriodSummary([{ ...input("date only", 30.5, 105, null, 102), publicationTs: reportTs - 30 * 86400 }]);
+assert.deepEqual(dated.periods.map(period => period.m.n), [0, 1, 0], "date-only publication date chooses the timing window independently of the pricing cutoff");
 const fractional = threePeriodSummary([
   input("before month", 30.5, 110, null, null),
   input("before fortnight", 14.5, 110, null, null),

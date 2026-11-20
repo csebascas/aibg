@@ -9,7 +9,10 @@ import { loadTicks as defaultLoadTicks, type LadderTicks } from "./prices";
 import { estimateK, tagVolumes, type KResult } from "./kEstimate";
 import { leadTimeResults, runMkTests, type MkInput } from "./mkTests";
 
+import { replayObservation, type ReplayObservation } from "./tradeReplay";
+
 export interface PipelineRow {
+  replay?: ReplayObservation;
   key: string; keyDisplay: string; tier: Tier;
   status: "scored" | "unreported" | "no_contract" | "pending_review" | "blocked" | "rejected" | "dropped" | "k_failed";
   rule?: string; reason: string;
@@ -26,12 +29,15 @@ export interface PipelineResult {
 }
 
 export interface PipelineOpts {
+  /** Unix seconds at dashboard evaluation, independent of historical decision time. */
+  nowTs?: number;
   loadTicks?: (ev: IndexRow) => Promise<LadderTicks[]>;
   thresholds?: Partial<Thresholds>;
   indexVersion?: string;
 }
 
 export async function runPipeline(csvText: string, index: MatchIndex, opts: PipelineOpts = {}): Promise<PipelineResult> {
+  const nowTs = opts.nowTs ?? Date.now() / 1000;
   const th: Thresholds = { ...DEFAULT_THRESHOLDS, ...opts.thresholds };
   const load = opts.loadTicks ?? defaultLoadTicks;
   const audit = new AuditLog();
@@ -54,10 +60,13 @@ export async function runPipeline(csvText: string, index: MatchIndex, opts: Pipe
   };
   const ks: KResult[] = [];
   const kByLine = new Map<number, KResult>();
+  const replayByLine = new Map<number, ReplayObservation>();
   const failByLine = new Map<number, string>();
   for (const m of selection.matched) {
     try {
-      const k = estimateK(m, await loadForEvent(m.event), audit, th);
+      const ladder = await loadForEvent(m.event);
+      const k = estimateK(m, ladder, audit, th);
+      replayByLine.set(m.row.line, replayObservation(m, ladder));
       ks.push(k); kByLine.set(m.row.line, k);
     } catch (e) {
       // message only (ours or the store's), never CSV values
@@ -72,9 +81,12 @@ export async function runPipeline(csvText: string, index: MatchIndex, opts: Pipe
   const inputByLine = new Map<number, MkInput>();
   for (const m of selection.matched) {
     const k = kByLine.get(m.row.line); if (!k) continue;
-    inputByLine.set(m.row.line, { matchKey: m.row.matchKey, tier: m.row.tier, estimateTs: k.T, reportTs: m.event.reportTs ?? null,
+    inputByLine.set(m.row.line, { matchKey: m.row.matchKey, tier: m.row.tier, estimateTs: k.T,
+      publicationTs: m.row.dateOnly ? Date.parse(m.row.estimateDate + "T00:00:00Z") / 1000 : m.row.estimateTs,
+      reportTs: m.event.reportTs ?? null,
       M: m.row.M, C: m.row.C, K: k.K, sigmaK: k.sigmaK, A: m.row.A, vol: k.volumeTag,
-      eventTicker: m.event.eventTicker, eventSettled: Number.isFinite(m.event.settlementValue), volume: k.volume, flags: k.flags,
+      eventTicker: m.event.eventTicker, eventSettled: Number.isFinite(m.event.settlementValue),
+      eventClosedAtRun: m.event.closeTs != null && m.event.closeTs <= nowTs, volume: k.volume, flags: k.flags,
       snapshotQuality: k.snapshot.flags.includes("LOW_QUALITY") ? "low" : "ok" });
   }
   const inputs = [...inputByLine.values()];
@@ -98,7 +110,7 @@ export async function runPipeline(csvText: string, index: MatchIndex, opts: Pipe
   for (let line = 2; line <= ingest.summary.rowsIn + 1; line++) {
     const c = cleanByLine.get(line);
     if (c) {
-      const base = { key: c.matchKey, keyDisplay: c.keyDisplay, tier: c.tier, row: c };
+      const base = { key: c.matchKey, keyDisplay: c.keyDisplay, tier: c.tier, row: c, replay: replayByLine.get(line) };
       const m = matchedByLine.get(line), b = blockedByLine.get(line);
       if (m) {
         const k = kByLine.get(line), input = inputByLine.get(line);

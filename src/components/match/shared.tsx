@@ -3,6 +3,14 @@ import type { PipelineRow } from "../../lib/pipeline";
 
 // Small pieces the Match & test sections share. Nothing here stores or sends rows anywhere.
 
+// User-selected sensitivity after reviewing the observed error. The source label does
+// not establish whether this quarter's estimate covers the U.S. stores in the contract.
+export const DOMINOS_SCOPE_KEY = "DPZ|sss (y/y)|2026|Q2";
+
+export function defaultScopeExclusions(rows: ReadonlyArray<Pick<PipelineRow, "key">>) {
+  return new Set(rows.some(row => row.key === DOMINOS_SCOPE_KEY) ? [DOMINOS_SCOPE_KEY] : []);
+}
+
 export const STATUS: Record<PipelineRow["status"], { icon: string; word: string; cls: string }> = {
   scored: { icon: "✓", word: "Scored", cls: "good" },
   unreported: { icon: "◔", word: "Not reported yet", cls: "mute" },
@@ -44,6 +52,7 @@ export function downloadText(name: string, text: string, type = "text/plain") {
 export const compact = (v: number | null | undefined, digits = 3) =>
   v === null || v === undefined || !Number.isFinite(v) ? "–" : v.toLocaleString("en-US", { notation: "compact", maximumFractionDigits: digits });
 export const pctTxt = (v: number | null | undefined, d = 1) => (v === null || v === undefined || !Number.isFinite(v) ? "–" : `${(v * 100).toFixed(d)}%`);
+export const ppTxt = (v: number | null | undefined) => v == null || !Number.isFinite(v) ? "–" : `${(v * 100).toFixed(1)} pp`;
 export const pTxt = (p: number | null | undefined) => (p === null || p === undefined ? "–" : p < 0.001 ? "<0.001" : p.toFixed(3));
 export const utc = (t: number | null | undefined) => (t == null ? "–" : new Date(t * 1000).toISOString().slice(0, 16).replace("T", " ") + "Z");
 

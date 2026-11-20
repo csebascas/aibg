@@ -74,18 +74,22 @@ export function parseEstimateTs(raw: string): { ts: number | null; date: string;
   }
   if (!validYmd(y, mo, d)) return null;
   if (rest === "") return { ts: null, date: `${y}-${String(mo).padStart(2, "0")}-${String(d).padStart(2, "0")}`, dateOnly: true };
-  const t = rest.match(/^(\d{1,2}):(\d{2})(?::(\d{2})(?:\.\d+)?)?\s*(Z|[+-]\d{2}:?\d{2}|ET|EST|EDT)?$/i);
+  const t = rest.match(/^(\d{1,2}):(\d{2})(?::(\d{2})(\.\d+)?)?\s*(Z|[+-]\d{2}:?\d{2}|ET|EST|EDT)?$/i);
   if (!t) return null;
   const h = +t[1], mi = +t[2], sec = t[3] ? +t[3] : 0;
   if (h > 23 || mi > 59 || sec > 59) return null;
-  const zone = (t[4] ?? "").toUpperCase();
+  const fraction = Number(t[4] ?? "0");
+  const zone = (t[5] ?? "").toUpperCase();
   let ts: number;
-  if (zone === "" || zone === "ET" || zone === "EST" || zone === "EDT") ts = etWallToUnix(y, mo, d, h, mi, sec);
+  if (zone === "" || zone === "ET") ts = etWallToUnix(y, mo, d, h, mi, sec);
+  else if (zone === "EST" || zone === "EDT") ts = Date.UTC(y, mo - 1, d, h + (zone === "EST" ? 5 : 4), mi, sec) / 1000;
   else if (zone === "Z") ts = Date.UTC(y, mo - 1, d, h, mi, sec) / 1000;
   else {
     const z = zone.match(/^([+-])(\d{2}):?(\d{2})$/)!;
+    if (+z[2] > 23 || +z[3] > 59) return null;
     ts = Date.UTC(y, mo - 1, d, h, mi, sec) / 1000 - (z[1] === "-" ? -1 : 1) * (+z[2] * 3600 + +z[3] * 60);
   }
+  ts += fraction;
   return { ts, date: etDateOf(ts), dateOnly: false };
 }
 
@@ -103,14 +107,20 @@ const csvCell = (value: string) => /[",\n\r]/.test(value) ? `"${value.replace(/"
 
 /**
  * MScience exports are long-form: one source row for each Estimate, Consensus,
- * or Reported value. Pivot them in memory into the analysis format. Geographic
- * columns and other export metadata deliberately stay ignored.
+ * or Reported value. Pivot quarterly rows with compatible scope and units.
  *
  * END_DATE is the period end supplied by this export. The source must contain
  * an Estimate row; Consensus-only and Reported-only groups are supporting data,
  * not estimate updates to compare with Kalshi.
  */
-function rawMscienceToCanonicalCsv(text: string): string | null {
+interface RawImport {
+  csv: string;
+  rejectionByLine: Map<number, { column: string; rule: string; reason: string }>;
+  reportedByLine: Set<number>;
+  afterReport: Set<number>;
+}
+
+function rawMscienceToCanonicalCsv(text: string): RawImport | null {
   const { headers: rawHeaders, rows } = parseCsv(text);
   const headers = rawHeaders.map((h) => h.trim().toLowerCase());
   const col = (name: string) => headers.indexOf(name);
@@ -118,6 +128,8 @@ function rawMscienceToCanonicalCsv(text: string): string | null {
   if (!required.every((name) => col(name) >= 0)) return null;
   const idx = Object.fromEntries(required.map((name) => [name, col(name)])) as Record<string, number>;
   const entityNameCol = col("entity_name");
+  const periodCol = col("period");
+  const geoCols = ["metro_area", "county", "city", "state", "us_region", "country", "world_region"].map(col).filter(i => i >= 0);
   const get = (cells: string[], name: string) => cells[idx[name]]?.trim() ?? "";
   const timestamp = (lastModified: string, startDate: string) => {
     if (parseEstimateTs(lastModified)) return lastModified;
@@ -128,7 +140,7 @@ function rawMscienceToCanonicalCsv(text: string): string | null {
     if (/^(\d{1,2}):(\d{2})(?::\d{2})?(?:\.\d+)?$/.test(lastModified.trim())) return date;
     return lastModified;
   };
-  type SourceRow = { value: string; periodEnd: string; modified: string; unit: string; ticker: string; metric: string; year: string; quarter: string; entityName: string; kind: "estimate" | "consensus" | "reported" | "other" };
+  type SourceRow = { key: string; quarterly: boolean; scope: string; dimension: string; timing: ReturnType<typeof parseEstimateTs>; value: string; periodEnd: string; modified: string; unit: string; entityName: string; kind: "estimate" | "consensus" | "reported" | "other" };
   const kindOf = (raw: string): SourceRow["kind"] => {
     const v = raw.trim().toLowerCase();
     if (v === "consensus") return "consensus";
@@ -137,44 +149,95 @@ function rawMscienceToCanonicalCsv(text: string): string | null {
   };
   const groups = new Map<string, SourceRow[]>();
   for (const cells of rows) {
+    const ticker = get(cells, "ticker_symbol"), metric = get(cells, "metric_name");
+    const year = get(cells, "af_year_num"), quarter = get(cells, "af_quarter_num").replace(/^Q/i, "");
+    const key = `${ticker}|${metric}|${year}|Q${quarter}`;
+    const unit = get(cells, "af_metric_unit");
+    const scope = JSON.stringify(geoCols.map(i => {
+      const label = (cells[i] ?? "").trim().toLowerCase();
+      return label === "unknown" ? "" : label;
+    }));
+    const dimension = JSON.stringify([scope, parseUnit(unit)?.group ?? unit]);
+    const modified = timestamp(get(cells, "last_modified"), get(cells, "start_date"));
     const r: SourceRow = {
-      value: get(cells, "metric_value"), periodEnd: get(cells, "end_date"), modified: timestamp(get(cells, "last_modified"), get(cells, "start_date")), unit: get(cells, "af_metric_unit"),
-      ticker: get(cells, "ticker_symbol"), metric: get(cells, "metric_name"), year: get(cells, "af_year_num"), quarter: get(cells, "af_quarter_num"), entityName: entityNameCol >= 0 ? (cells[entityNameCol]?.trim() ?? "") : "", kind: kindOf(get(cells, "metric_type")),
+      key, quarterly: periodCol < 0 || cells[periodCol]?.trim().toLowerCase() === "fiscal_quarter",
+      scope, dimension, timing: parseEstimateTs(modified),
+      value: get(cells, "metric_value"), periodEnd: get(cells, "end_date"), modified, unit,
+      entityName: entityNameCol >= 0 ? (cells[entityNameCol]?.trim() ?? "") : "", kind: kindOf(get(cells, "metric_type")),
     };
-    const key = [r.ticker, r.metric, r.year, r.quarter].join("\u0000");
-    const group = groups.get(key); if (group) group.push(r); else groups.set(key, [r]);
+    const normalized = normalizeKey(key);
+    const group = groups.get(normalized); if (group) group.push(r); else groups.set(normalized, [r]);
   }
-  const timeOf = (r: SourceRow) => parseEstimateTs(r.modified)?.ts ?? Date.parse(r.modified) / 1000;
+  // Date-only availability is uncertain until the entire New York day has elapsed.
+  const bounds = new Map<string, [number, number]>();
+  function timeOf(r: SourceRow, endOfDay = true): number {
+    if (!r.timing) return NaN;
+    if (r.timing.ts !== null) return r.timing.ts;
+    const date = r.timing.date;
+    let bound = bounds.get(date);
+    if (!bound) {
+      bound = [parseEstimateTs(date + " 00:00:00")!.ts!, parseEstimateTs(date + " 23:59:59")!.ts! + 0.999];
+      bounds.set(date, bound);
+    }
+    return bound[endOfDay ? 1 : 0];
+  }
+  // Canonical inputs carry one shared unit. Convert the support value from
+  // its own compatible scale before passing it through the common parser.
+  function valueAt(source: SourceRow[], unitLabel: string, cutoff = Infinity): string {
+    const target = parseUnit(unitLabel);
+    if (!target) return "";
+    let latest = -Infinity, value = "", conflict = false;
+    for (const row of source) {
+      const time = timeOf(row);
+      const number = parseNum(row.value);
+      const unit = parseUnit(row.unit);
+      if (!Number.isFinite(time) || time > cutoff || time < latest || number == null || !unit || unit.group !== target.group) continue;
+      const converted = String(number * (unit.scale / target.scale));
+      if (time > latest) {
+        latest = time; value = converted; conflict = false;
+      } else if (converted !== value) conflict = true;
+    }
+    return conflict ? "" : value;
+  }
+
   const out: string[][] = [];
+  const rejectionByLine: RawImport["rejectionByLine"] = new Map();
+  const afterReport = new Set<number>(), reportedByLine = new Set<number>();
   for (const rowsForKey of groups.values()) {
-    const estimates = rowsForKey.filter((r) => r.kind === "estimate");
-    const consensuses = rowsForKey.filter((r) => r.kind === "consensus");
-    const reporteds = rowsForKey.filter((r) => r.kind === "reported");
+    const estimates = rowsForKey.filter(r => r.kind === "estimate");
+    const dimensions = new Set(estimates.filter(r => r.quarterly).map(r => r.dimension));
     for (const estimate of estimates) {
+      const line = out.length + 2;
+      if (!estimate.quarterly) {
+        rejectionByLine.set(line, { column: "period", rule: "non_quarterly", reason: "Only fiscal-quarter observations can be compared with quarterly markets." });
+      } else if (dimensions.size > 1) {
+        rejectionByLine.set(line, { column: "match_key", rule: "ambiguous_dimension", reason: "Multiple geographic scopes or incompatible units share this quarterly forecast key." });
+      }
+      const comparable = rowsForKey.filter(r => r.quarterly && r.dimension === estimate.dimension);
+      const reports = comparable.filter(r => r.kind === "reported" && parseNum(r.value) != null);
+      const consensus = comparable.filter(r => r.kind === "consensus");
       const estimateTime = timeOf(estimate);
-      // Do not attach a consensus published after this estimate; that would
-      // accidentally use information unavailable at the comparison moment.
-      const eligibleConsensus = consensuses.filter((r) => Number.isFinite(estimateTime) ? timeOf(r) <= estimateTime : true);
-      const consensus = [...eligibleConsensus].sort((a, b) => timeOf(b) - timeOf(a))[0];
-      const reported = [...reporteds].sort((a, b) => timeOf(b) - timeOf(a))[0];
-      const key = `${estimate.ticker}|${estimate.metric}|${estimate.year}|Q${estimate.quarter.replace(/^Q/i, "")}`;
-      out.push([key, estimate.periodEnd, "END_OF_QUARTER", estimate.modified, estimate.value, consensus?.value ?? "", reported?.value ?? "", estimate.unit, "T1", estimate.entityName]);
+      if (reports.length && estimate.quarterly) reportedByLine.add(line);
+      // Post-release updates may already incorporate the actual. Unknown
+      // release hours use the earliest possible instant on the report day.
+      if (reports.some(r => estimateTime >= timeOf(r, false))) afterReport.add(line);
+      out.push([estimate.key, estimate.periodEnd, "END_OF_QUARTER", estimate.modified, estimate.value,
+        valueAt(consensus, estimate.unit, estimateTime), valueAt(reports, estimate.unit),
+        estimate.unit, "T1", estimate.entityName]);
     }
   }
-  return [CANONICAL_HEADER.join(","), ...out.map((r) => r.map(csvCell).join(","))].join("\n");
+  const csv = [CANONICAL_HEADER.join(","), ...out.map(r => r.map(csvCell).join(","))].join("\n");
+  return { csv, rejectionByLine, reportedByLine, afterReport };
 }
 
 const canonTicker = (t: string) => { const u = t.trim().toUpperCase(); return TICKER_ALIASES[u] ?? u; };
 
 export function ingestMScienceCsv(text: string, audit: AuditLog): IngestResult {
-  const canonical = rawMscienceToCanonicalCsv(text);
-  if (canonical !== null) {
-    const imported = ingestMScienceCsv(canonical, audit);
-    // The raw export's START_DATE/END_DATE identify publication/value dates;
-    // they are not a reliable fiscal quarter end. Retain them for display but
-    // prevent selection from applying a calendar/fiscal sanity gate to them.
-    return { ...imported, clean: imported.clean.map((row) => ({ ...row, periodEndTrusted: false, sourceTimeReliable: false })) };
-  }
+  const raw = rawMscienceToCanonicalCsv(text);
+  return ingestCanonical(raw?.csv ?? text, audit, raw);
+}
+
+function ingestCanonical(text: string, audit: AuditLog, raw: RawImport | null): IngestResult {
   const reportedMatchKeys = new Set<string>();
   const rejected: IngestResult["rejected"] = [];
   const dropped: IngestResult["dropped"] = [];
@@ -236,6 +299,8 @@ export function ingestMScienceCsv(text: string, audit: AuditLog): IngestResult {
     if (!v.ok) return reject("match_key", "key_invalid", `match_key is not a valid key (${v.reason}).`);
     const matchKey = normalizeKey(v.key);
     keyForLog = matchKey;
+    const rawRejection = raw?.rejectionByLine.get(line);
+    if (rawRejection) return reject(rawRejection.column, rawRejection.rule, rawRejection.reason);
     const parts = v.parts;
 
     // The hand-typed key must agree with the CSV's own ticker / fiscal columns.
@@ -285,10 +350,10 @@ export function ingestMScienceCsv(text: string, audit: AuditLog): IngestResult {
     const ed = idx.ed >= 0 ? toIsoDate(get(idx.ed)) : null;
     if (ed) earningsDate.set(line, ed);
 
-    if (aRaw !== null) reportedMatchKeys.add(matchKey);
+    if (aRaw !== null || raw?.reportedByLine.has(line)) reportedMatchKeys.add(matchKey);
     parsed.push({
       line, matchKey, keyDisplay: rawKey.trim(), parts, periodEnd, estimateType: "END_OF_QUARTER",
-      periodEndTrusted: true, sourceTimeReliable: true,
+      periodEndTrusted: !raw, sourceTimeReliable: !when.dateOnly,
       estimateTs: when.ts, estimateDate: when.date, dateOnly: when.dateOnly,
       M: mRaw * scale, C: cRaw === null ? null : cRaw * scale, A: aRaw === null ? null : aRaw * scale,
       unit: unit.label, unitKind: kind, tier: tierRaw, companyName: get(idx.company).trim() || undefined,
@@ -298,13 +363,18 @@ export function ingestMScienceCsv(text: string, audit: AuditLog): IngestResult {
   // Several MScience updates for the same contract-quarter are intentional: each is a separate
   // contemporaneous M-vs-K comparison. Only repeated snapshots (same key AND same as-of time)
   // are duplicates; retain the latest CSV line for that snapshot.
-  const snapshotId = (r: MsRow) => `${r.matchKey}\u0000${r.estimateTs ?? `date:${r.estimateDate}`}${r.sourceTimeReliable === false ? `\u0000line:${r.line}` : ""}`;
+  // Native rows can have indistinguishable publication times. Preserve
+  // conflicting forecasts for the replay's per-source ambiguity check and
+  // deduplicate repeated copies before they can overweight a quarter.
+  const snapshotId = (r: MsRow) => JSON.stringify([
+    r.matchKey, r.estimateTs ?? r.estimateDate, ...(raw ? [r.M, r.C] : []),
+  ]);
   const groups = new Map<string, MsRow[]>();
   for (const r of parsed) { const id = snapshotId(r), g = groups.get(id); if (g) g.push(r); else groups.set(id, [r]); }
 
   const keep = new Set<MsRow>();
   for (const [, g] of groups) {
-    const eligible = g.filter((r) => { const earnings = earningsDate.get(r.line); return !earnings || r.estimateDate < earnings; });
+    const eligible = g.filter((r) => { const earnings = earningsDate.get(r.line); return !raw?.afterReport.has(r.line) && (!earnings || r.estimateDate < earnings); });
     const winner = [...eligible].sort((a, b) => b.line - a.line)[0];
     if (winner) keep.add(winner);
     for (const r of g) {

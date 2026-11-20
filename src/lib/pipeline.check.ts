@@ -3,6 +3,7 @@ import { Phi } from "./distribution";
 import type { IndexRow, MatchIndex } from "./matchIndex";
 import type { LadderTicks } from "./prices";
 import { runPipeline } from "./pipeline";
+import { buildTradeReplay, replayDecisionTime } from "./tradeReplay";
 
 const ok = (c: boolean, what: string) => { if (!c) throw new Error(`FAIL: ${what}`); };
 const strikes = [90, 95, 100, 105, 110];
@@ -104,3 +105,88 @@ ok(bad.rows.length === 2 && bad.rows.every((x) => x.status === "rejected") && ba
 const empty = await runPipeline(hdr, index, { loadTicks });
 ok(empty.rows.length === 0 && empty.counts.matched === 0, "header only");
 console.log("pipeline.check: all passed");
+
+// A trader picks a strike from information available at the decision, then pays
+// the subsequent quoted ask. The uploaded actual is deliberately inconsistent
+// with the exchange outcome to catch accidental settlement from client data.
+const replayEvent = ev("AAA", "APPROVED");
+const forecast = line(replayEvent.matchKey!, 101, 99, "130");
+const replayCsv = [hdr, forecast, forecast.replace("2026-10-20 14:00", "2026-10-21 14:00")].join("\n");
+const replayIndex: MatchIndex = { ...index, rows: [replayEvent] };
+function replayLadder(): LadderTicks[] {
+  return ladder(100, 5, 125).map((market) => ({
+    ...market, outcome: market.strike === 100 ? "no" : "yes",
+    ticks: [...market.ticks,
+      { t: T + 60, p: 0.25, bid: 0.1, ask: 0.7, vol: 1e6 },
+      { t: T + 120, p: 0.4, bid: 0.35, ask: 0.45, vol: 1e6 },
+      { t: T + 180, p: 0.2, bid: 0.19, ask: 0.21, vol: 1e6 },
+    ],
+  }));
+}
+const replayRun = await runPipeline(replayCsv, replayIndex, { loadTicks: async () => replayLadder() });
+const observation = replayRun.rows[0].replay;
+ok(observation !== undefined && "entry" in observation && observation.entry.marketTicker === "m-100" &&
+  observation.entry.quoteTs === T + 120 && observation.entry.volumeAtDecision === 125,
+  "chooses strike before forecast, first qualifying later quote, and only pre-decision strike volume");
+const replay = buildTradeReplay(replayRun.rows, 5, 0.05);
+const early = replay.periods[0];
+ok(early.opportunities === 1 && early.delayedDecisions === 0 && early.strategies.agreement.trades === 0,
+  "first decision once per window and agreement passes on disagreement");
+ok(early.strategies.mscience.contracts === 6 && Math.abs(early.strategies.mscience.grossPnlDollars + 2.7) < 1e-9 &&
+  Math.abs(early.strategies.consensus.grossPnlDollars - 2.1) < 1e-9, "yes pays ask, no pays one minus bid; payout uses exchange result");
+const budgetLimited = buildTradeReplay(replayRun.rows, 1, 0.50).periods[0].strategies;
+ok(budgetLimited.mscience.contracts === 2 && budgetLimited.consensus.contracts === 1, "whole-contract premium budget enforced on both sides");
+ok(buildTradeReplay([], 100, 0.05).periods.every(p => p.opportunities === 0), "removed contracts do not enter replay");
+const unfilled = replayRun.rows.map((row, idx) => idx === 0 ? { ...row, replay: { reason: "No quote" } } : row);
+ok(buildTradeReplay(unfilled.reverse(), 5, 0.05).exclusions["No quote"] === 1, "a later revision cannot replace an unfilled first opportunity");
+const dateOnlyCsv = [hdr, forecast.replace("2026-10-20 14:00", "2026-10-20").replace(",101,99,", ",101,102,")].join("\n");
+const midnight = Date.UTC(2026, 9, 21, 4) / 1000;
+const delayedRun = await runPipeline(dateOnlyCsv, replayIndex, { loadTicks: async () => replayLadder().map((market) => ({
+  ...market, ticks: [
+    { t: T, p: 0.8, bid: 0.79, ask: 0.81, vol: 5 },
+    { t: midnight, p: 0.5, bid: 0.48, ask: 0.52, vol: 100 },
+    { t: midnight + 60, p: 0.6, bid: 0.59, ask: 0.61, vol: 200 },
+  ],
+})) });
+const delayed = delayedRun.rows[0].replay;
+ok(delayed !== undefined && "entry" in delayed && delayed.entry.quoteTs === midnight + 60 && delayed.entry.volumeAtDecision === 105,
+  "date-only execution waits for a recorded quote strictly after next ET midnight");
+ok(buildTradeReplay(delayedRun.rows, 100, 0.05).periods[0].delayedDecisions === 1 &&
+  buildTradeReplay(delayedRun.rows, 100, 0.05).periods[0].strategies.agreement.trades === 1, "agreement enters and delayed decisions counted");
+ok(replayDecisionTime({ ...delayedRun.rows[0].row!, estimateDate: "2026-11-01" }) === Date.UTC(2026,10,2,5) / 1000,
+  "delayed decision follows New York daylight saving transition");
+const unknownResult = await runPipeline(replayCsv, replayIndex, { loadTicks: async () =>
+  replayLadder().map(market => market.strike === 100 ? { ...market, outcome: null } : market) });
+ok(buildTradeReplay(unknownResult.rows, 5, 0.05).exclusions["Official strike settlement unavailable"] === 1,
+  "missing selected strike result is unscored, with no substitution of another known outcome");
+const perWindowRows = [45, 20, 7].map(days => ({
+  ...replayRun.rows[0], row: { ...replayRun.rows[0].row!, estimateTs: replayEvent.reportTs! - days * 86400 },
+}));
+ok(buildTradeReplay(perWindowRows, 5, 0.05).periods.every(period => period.opportunities === 1 &&
+  period.strategies.mscience.trades === 1), "the same event can contribute once to each independent timing scenario");
+const closedRun = await runPipeline(replayCsv, replayIndex, { loadTicks: async () =>
+  replayLadder().map(market => ({ ...market, closeTs: T + 120 })) });
+ok(!("entry" in closedRun.rows[0].replay!), "a quote at the selected strike's close cannot fill");
+const ambiguousConsensus = { ...replayRun.rows[0], row: { ...replayRun.rows[0].row!, C: 105 } };
+const ambiguousMScience = { ...replayRun.rows[0], row: { ...replayRun.rows[0].row!, M: 97 } };
+const onlyM = buildTradeReplay([ambiguousConsensus, replayRun.rows[0]], 5, 0.05).periods[0].strategies;
+const onlyC = buildTradeReplay([replayRun.rows[0], ambiguousMScience], 5, 0.05).periods[0].strategies;
+ok(onlyM.mscience.trades === 1 && onlyM.consensus.trades === 0 && onlyM.agreement.trades === 0 &&
+  onlyC.consensus.trades === 1 && onlyC.mscience.trades === 0 && onlyC.agreement.trades === 0,
+  "a conflicting revision suppresses only the rules that rely on its source");
+
+// Midpoints of 45¢ and 55¢ have equal distance from 50¢. The ticker tie-break
+// should pick the same strike regardless of binary floating-point representation.
+const tiedQuotes = await runPipeline(replayCsv, replayIndex, { loadTicks: async () =>
+  [ {marketTicker:"B", strike:100, bid:0.44, ask:0.46}, {marketTicker:"A", strike:95, bid:0.54, ask:0.56} ].map(m => ({
+    ...m, outcome: "yes", ticks: [
+      ...Array.from({length:100}, (_, i) => ({ t:T-6000+i*60, p:null, bid:m.bid, ask:m.ask, vol:0.2 })),
+      {t:T+60, p:null, bid:0.3, ask:0.4, vol:1},
+    ],
+  })) });
+const tiedEntry = tiedQuotes.rows[0].replay;
+ok(tiedEntry != null && "entry" in tiedEntry && tiedEntry.entry.marketTicker === "A" && tiedEntry.entry.volumeAtDecision === 20,
+  "decimal midpoint tie and fractional-volume sum match exact arithmetic");
+ok(buildTradeReplay(tiedQuotes.rows,10,0.05).periods[0].strategies.mscience.contracts === 1,
+  "5% of exactly 20 contracts admits one whole contract");
+console.log("Historical trade replay checks passed");

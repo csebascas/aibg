@@ -52,3 +52,5 @@ ok(snap.strikes.map((s) => s.strike).join() === "1,2,3" && snap.flags[0] === "LO
 ok(a.all().filter((r) => r.rule === "asof_price").length === 3 && a.all().some((r) => r.rule === "low_quality"), "per-strike and event records");
 
 console.log("prices.check: all passed");
+
+ok(observe({ marketTicker: "M", strike: 1, ticks: [min(T, { bid: .24, ask: .34 })] }, T).source === "mid", "exact ten-cent spread is inside cap");

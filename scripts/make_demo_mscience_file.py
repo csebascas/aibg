@@ -94,14 +94,18 @@ def raw_rows(record):
         "METRIC_NAME": metric, "PERIOD": "fiscal_quarter", "PRODUCT_NAME": "analysis",
     }
     values = (("Estimate", record["mscience_estimate"]), ("Consensus", record["consensus"]), ("Reported", record["reported"]))
-    return [{**base, "METRIC_VALUE": value, "METRIC_TYPE": kind} for kind, value in values if value != ""]
+    # Invented no-market fixtures have no public report date. Give their
+    # outcome a later timestamp so it cannot appear known at publication.
+    report_date = record.get("report_date") or str(datetime.fromisoformat(record["estimate_ts"][:10]).date() + timedelta(days=7))
+    return [{**base, "LAST_MODIFIED": report_date if kind == "Reported" else record["estimate_ts"],
+             "METRIC_VALUE": value, "METRIC_TYPE": kind} for kind, value in values if value != ""]
 
 
 def load_events():
     ev = {}
     for m in json.loads(INDEX.read_text()):
         e = ev.setdefault(m["eventId"], dict(id=m["eventId"], ticker=m["ticker"], title=m["eventTitle"],
-                                             open=m["openTime"], close=m["closeTime"], mk=[]))
+                                             open=m["openTime"], close=m["closeTime"], report_date=m.get("reportDate"), mk=[]))
         e["mk"].append((m["strike"], m["outcome"]))
     for e in ev.values():
         e["mk"] = [(s, o) for s, o in e["mk"] if isinstance(s, (int, float))]
@@ -211,6 +215,7 @@ def main():
             "mscience_estimate": f"{base_m / div:.4f}".rstrip("0").rstrip("."),
             "consensus": f"{base_c / div:.4f}".rstrip("0").rstrip("."),
             "reported": rep,
+            "report_date": e["report_date"] or str(close.date()),
             "unit": u,
             "tier": tier or ("T1" if t in TIER1 else "T2"),
         }

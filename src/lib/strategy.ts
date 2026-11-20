@@ -2,14 +2,14 @@ import { median } from "./estimateStats";
 import type { KFlag } from "./kEstimate";
 import { estimateLeadTime, leadTimeLabel, pairedT, percentageError, type PairedT, type LeadTimeExcluded, type LeadTimeWindow, type MkInput } from "./mkTests";
 
-const PERIODS = [
+export const PERIODS = [
   { label: "Early", window: "90–31" },
   { label: "Mid", window: "30–15" },
   { label: "Late", window: "14–3" },
 ] as const;
 
 type PeriodIndex = 0 | 1 | 2;
-const PERIOD_INDEX: Record<LeadTimeWindow["label"], PeriodIndex> = {
+export const PERIOD_INDEX: Record<LeadTimeWindow["label"], PeriodIndex> = {
   "90–61": 0,
   "60–31": 0,
   "30–15": 1,
@@ -29,6 +29,7 @@ export interface ApeSummary {
   mean: number | null;
   median: number | null;
   changeFromEarly: { mean: number | null; median: number | null };
+  earlyMinusCurrent: PairedT;
 }
 
 export type PeriodSummary = (typeof PERIODS)[number] & Record<Source, ApeSummary> & Record<Comparison, PairedT>;
@@ -58,14 +59,23 @@ function contractMeans(contracts: Contracts, source: keyof Revisions): number[] 
   return means;
 }
 
-function summarizeSource(contracts: Contracts, source: Source, early?: ApeSummary): ApeSummary {
-  const contractApes = contractMeans(contracts, source);
-  const n = contractApes.length;
-  const meanApe = n ? mean(contractApes) : null;
-  const medianApe = n ? median(contractApes) : null;
+function summarizeSource(contracts: Contracts, source: Source, early?: Contracts): ApeSummary {
+  const means = contractMeans(contracts, source);
+  const pairedEarly: number[] = [], pairedCurrent: number[] = [];
+  for (const [key, revisions] of contracts) {
+    const baseline = early?.get(key)?.[source];
+    if (baseline?.length && revisions[source].length) {
+      pairedEarly.push(mean(baseline));
+      pairedCurrent.push(mean(revisions[source]));
+    }
+  }
   return {
-    n, mean: meanApe, median: medianApe,
-    changeFromEarly: { mean: relativeChange(meanApe, early?.mean), median: relativeChange(medianApe, early?.median) },
+    n: means.length, mean: means.length ? mean(means) : null, median: means.length ? median(means) : null,
+    earlyMinusCurrent: pairedT(pairedEarly.map((value, i) => value - pairedCurrent[i])),
+    changeFromEarly: {
+      mean: pairedEarly.length ? relativeChange(mean(pairedCurrent), mean(pairedEarly)) : null,
+      median: pairedEarly.length ? relativeChange(median(pairedCurrent), median(pairedEarly)) : null,
+    },
   };
 }
 
@@ -99,22 +109,22 @@ export function threePeriodSummary(inputs: MkInput[]): ThreePeriodSummary {
     if (m !== null && k !== null) revisions.mMinusK.push(m - k);
   }
 
-  const summarize = (period: PeriodIndex, early?: PeriodSummary): PeriodSummary => ({
+  const summarize = (period: PeriodIndex, early?: Contracts): PeriodSummary => ({
     ...PERIODS[period],
     mMinusC: pairedT(contractMeans(groups[period], "mMinusC")),
     mMinusK: pairedT(contractMeans(groups[period], "mMinusK")),
-    m: summarizeSource(groups[period], "m", early?.m),
-    c: summarizeSource(groups[period], "c", early?.c),
-    k: summarizeSource(groups[period], "k", early?.k),
+    m: summarizeSource(groups[period], "m", early),
+    c: summarizeSource(groups[period], "c", early),
+    k: summarizeSource(groups[period], "k", early),
   });
   const early = summarize(0);
-  return { periods: [early, summarize(1, early), summarize(2, early)], excluded };
+  return { periods: [early, summarize(1, groups[0]), summarize(2, groups[0])], excluded };
 }
 
 const BLOCKING_FLAGS = ["LOW_QUALITY", "INVERTED", "OUT_OF_LADDER"] as const;
 
 export type PortfolioExclusionReason = (typeof BLOCKING_FLAGS)[number]
-  | "REPORTED" | "MISSING_EVENT_TICKER" | "MISSING_ESTIMATE_TIME" | "TOO_LATE"
+  | "REPORTED" | "CLOSED" | "MISSING_EVENT_TICKER" | "MISSING_ESTIMATE_TIME" | "TOO_LATE"
   | "INVALID_M" | "INVALID_K" | "INVALID_SIGMA_K" | "INVALID_VOLUME"
   | "NO_DIVERGENCE" | "SUPERSEDED";
 
@@ -177,6 +187,7 @@ function assessCandidate(row: MkInput, participationRate: number, reported: bool
   const days = estimateLeadTime(row);
   const reasons: PortfolioExclusionReason[] = [];
   if (reported) reasons.push("REPORTED");
+  else if (row.eventClosedAtRun) reasons.push("CLOSED");
   if (eventTicker === null) reasons.push("MISSING_EVENT_TICKER");
   if (estimateTs === null) reasons.push("MISSING_ESTIMATE_TIME");
   if (days !== null && days < 3) reasons.push("TOO_LATE");

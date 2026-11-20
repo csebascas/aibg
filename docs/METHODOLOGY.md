@@ -36,6 +36,8 @@ Reads the raw MScience export. Rows with `METRIC_TYPE` Estimate / Consensus / Re
 
 > **Open question (important):** `LAST_MODIFIED` may mean "last edited", not "first published". A number made before the report but re-saved after it would look like a post-report estimate. Ask MScience what the column means.
 
+Raw joins use fiscal-quarter observations, geographic scope and compatible physical or currency units. Scale each support row using its own unit. Conflicting support values at the same latest timestamp make that value unavailable. An observed release blocks updates at or after it, conservatively including same-day updates when intraday order is unknown. Publication dates on or after the public report-date proxy are also blocked during selection.
+
 ## 3. Stage 2: Select, matching an estimate to one Kalshi event (`src/lib/select.ts`, `src/lib/similar.ts`)
 
 The Kalshi side is the local index `public/data/contracts/match_index.json` (git-ignored), built by `scripts/kalshi_index.py` from public Kalshi metadata. A row is matched in this order:
@@ -85,9 +87,9 @@ Ticker aliases apply to the Kalshi side too (Kalshi's `GOOG` matches MScience's 
 
 For each estimate time, with A = reported number:
 
-- error of a forecast X = `(X − A) / A`; **miss** = its absolute value (a percent of the reported number).
+- error of a forecast X = `(X − A) / |A|`; **miss** = its absolute value (a percent of the reported number).
 - **d (page: "MScience error − Kalshi error")** = `|M−A|/|A| − |K−A|/|A|`. **Negative = MScience closer; positive = Kalshi closer.**
-- Excluded, and listed in the audit log: not reported yet, reported number 0, no K, K = 0, no M.
+- Excluded, and listed in the audit log: not reported yet, reported number 0, no K, no M.
 - **One observation per contract-quarter.** All estimate times for a contract are averaged into one point so a frequently updated contract doesn't count extra.
 
 ## 7. Stage 6: Statistics (`src/lib/mkTests.ts`, `src/components/match/Results.tsx`)
@@ -105,6 +107,20 @@ The page also breaks results into fixed calendar-day windows before the public r
 
 Snapshots without a public report date, made fewer than 3 days before the report date, or more than 90 days before it are excluded from this breakdown and counted visibly. The all-up contract-quarter result remains the primary result. Timing-window results are exploratory—especially below 30 observations—and are not a standalone marketing claim.
 
+The publication overview uses the same continuous timing bands as the contract-level analysis. Date-only forecasts use their stated publication day for accuracy timing. Percentage changes and the early-minus-late headline compare contract-quarters present in both periods for that source. Within a period, a comparison of two sources uses only revisions with both forecasts. The Kalshi report date may come from market close. An independently verified release calendar would improve the timing comparison.
+
+### Historical Kalshi trade replay
+
+Each timing window is a separate experiment. For each matched event the replay takes its earliest decision in the window. Conflicting forecasts at that decision skip the affected forecast rules. Conflicting match keys skip the event. The rules compare M Science alone, the consensus available at the same forecast date, and agreement between both. Coverage is conditional on a matched M Science publication even for the consensus-only rule.
+
+A full publication timestamp sets the decision time. A date-only forecast waits until midnight in New York at the start of the following day. During raw CSV ingestion, a date-only consensus is considered available at the end of its New York date. For example, a morning estimate can use the prior day's consensus when today's consensus has an unknown publication hour. Decision time determines the timing window.
+
+For above-threshold markets, select the strike with its latest candle showing a two-sided quote within 24 hours and a spread of at most 10 cents, choosing the YES midpoint nearest 50 cents. A forecast above the strike chooses YES, below chooses NO, and an exact tie abstains. On that fixed strike, take the first qualifying candle close strictly after the decision within 24 hours and before the report, market close and settlement. YES pays the recorded ask to enter. NO pays one dollar less the YES bid. Only an official YES or NO settlement can score the trade.
+
+Quantity is the smaller of the whole contracts affordable under the per-trade premium budget and the whole contracts allowed by the selected fraction of cumulative volume on that strike at decision time. Each winning contract pays one dollar. Gross profit equals payout minus premium. Adjusted profit also deducts the user-entered cost per contract. Adjusted return divides adjusted profit by total premium and assumed costs. Each rule and period has its own trades and capital allocation. Historical quotes and volume establish neither fill size nor a common portfolio bankroll.
+
+A market whose public close time has passed at dashboard evaluation is excluded from live capacity even when its numeric settlement value is missing. The historical replay and accuracy summaries apply the user's contract exclusions. The requested Domino’s FY2026 Q2 scope exclusion starts enabled. The dashboard identifies its selection after outcome review and supports restoration and a full-sample accuracy comparison.
+
 ## 8. Public Kalshi data (`scripts/`)
 
 | Script | Does |
@@ -120,7 +136,7 @@ Kalshi rule-text parser handles the current wording ("reports above X … in Q2 
 
 - **Coverage is the ceiling.** Kalshi KPI contracts exist only from about 2024 (mostly 2026–27). Older MScience history cannot match.
 - **`LAST_MODIFIED` meaning** (section 2) decides whether estimates the guard drops were really post-report.
-- **Thin ladders.** With 3 priced strikes a normal fit has R² = 1 by construction; K can be a weak read (seen on Best Buy).
+- **Thin ladders.** With 2 distinct priced strikes a non-flat normal fit has R² = 1 by construction; K can be a weak read (seen on Best Buy).
 - **Percent error near zero** blows up for growth/margin metrics. Consider percentage points for those.
 - **Owner of newly discovered series** is inferred from the Kalshi series code (SEC's company list needs a contact email, so it is not used). A wrong owner cannot create a false match for a different real ticker, but check odd ones (e.g. a legacy code carrying another company's metric).
 - **Sub-segments vs totals** (e.g. a brand's payers vs the parent's total, consumer vs total volume) look similar by wording but are different numbers: do not approve them.
@@ -149,3 +165,5 @@ Tick these off and write the answer next to them. Until the first one is answere
 | 2026-11-08 | Results page simplified: one chart with a "leave out far-out contract" checkbox, win counts in one line, timing check collapsed unless something is flagged | Page was getting long and busy |
 | 2026-11-08 | Timing check panel | Spot estimates equal to the reported number or close to the market close |
 | 2026-11-12 | Report-relative timing windows | Test whether MScience is more accurate earlier without allowing repeated revisions to overweight a contract-quarter |
+| 2026-11-20 | Added strike-level historical trade replay, delayed date-only entry, point-in-time consensus handling and a reversible contract-scope exclusion | Compare hypothetical dollars by source and period, and show sensitivity to a disputed match |
+| 2026-11-20 | Audited raw joins, pre-release eligibility, paired revisions and periods, zero forecasts, price spread boundaries, and replay rounding and conflicts | Prevent mixed units and samples, ambiguous trades and misleading accuracy rankings |

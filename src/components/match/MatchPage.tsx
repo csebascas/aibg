@@ -5,13 +5,14 @@ import { AccuracyOverview } from "./AccuracyOverview";
 import { ContractQuarterDetail } from "./ContractQuarterDetail";
 import { ContractWorkbench } from "./ContractWorkbench";
 import { Results, type KMethod, type Split } from "./Results";
+import { defaultScopeExclusions, DOMINOS_SCOPE_KEY } from "./shared";
 import { Upload } from "./Upload";
 import "./match.css";
 
 // Bump when a browser-resident result must be recomputed after a pipeline or
 // public-data correction.  Uploads are deliberately memory-only, so HMR keeps
 // the source text but would otherwise also keep a misleading old result.
-const ANALYSIS_REVISION = "2026-11-13-match-coverage-reconciliation";
+const ANALYSIS_REVISION = "2026-11-20-calculation-audit";
 
 type BaselineAudit = {
   expectedContractQuarters: number;
@@ -58,14 +59,15 @@ export function MatchPage() {
       .catch(() => setBaseline(null));
   }, []);
 
-  const score = async (name: string, text: string, nextIndex: MatchIndex) => {
+  const score = async (name: string, text: string, nextIndex: MatchIndex, preserveExclusions = false) => {
     setBusy(true); setErr(null);
     try {
       const result = await runPipeline(text, nextIndex);
       const updates = new Map<string, number>();
       for (const row of result.rows) if (row.status === "scored" && row.k) updates.set(row.key, (updates.get(row.key) ?? 0) + 1);
       const richest = [...updates.entries()].sort((a, b) => b[1] - a[1])[0]?.[0] ?? null;
-      setRes(result); setFileName(name); setFileText(text); setRunIndexBuiltAt(nextIndex.builtAt); setRunRevision(ANALYSIS_REVISION); setContractKey(richest); setExcludedKeys(new Set());
+      setRes(result); setFileName(name); setFileText(text); setRunIndexBuiltAt(nextIndex.builtAt); setRunRevision(ANALYSIS_REVISION); setContractKey(richest);
+      if (!preserveExclusions) setExcludedKeys(defaultScopeExclusions(result.rows));
     } catch (e) { setErr(e instanceof Error ? e.message : "The run failed."); }
     finally { setBusy(false); }
   };
@@ -81,7 +83,7 @@ export function MatchPage() {
       const next = await loadMatchIndex();
       if (!next) { setIndexState("missing"); return; }
       setIndex(next); setIndexState("ready");
-      await score(fileName, fileText, next);
+      await score(fileName, fileText, next, true);
     } catch { setIndexState("error"); }
   };
 
@@ -90,7 +92,7 @@ export function MatchPage() {
   // recompute instead of presenting a stale result as current coverage.
   useEffect(() => {
     if (res && fileName && fileText && index && (runIndexBuiltAt !== index.builtAt || runRevision !== ANALYSIS_REVISION) && !busy) {
-      void score(fileName, fileText, index);
+      void score(fileName, fileText, index, runRevision === ANALYSIS_REVISION || runRevision === "2026-11-20-dominos-scope-review" || runRevision === "2026-11-20-historical-trade-replay");
     }
   }, [index, fileName, fileText, res, runIndexBuiltAt, runRevision, busy]);
 
@@ -109,6 +111,15 @@ export function MatchPage() {
     {err && <div className="mt-warn"><b>The run stopped.</b> {err}</div>}
     {res && <>
       {baseline && <p className="mt-score-context">This file produced its own scored subset below. It is not the coverage denominator: the reviewed baseline is {baseline.approvedMappings} contract-quarters.</p>}
+      {excludedKeys.has(DOMINOS_SCOPE_KEY) && <p className="mt-filter-live">
+        <b>Scope review excludes Domino’s Q2 FY2026 same-store sales.</b> The Kalshi contract covers U.S. stores. The M Science label leaves geography unspecified.
+        This exclusion was chosen after reviewing the result.{" "}
+        <button className="btn" onClick={() => setExcludedKeys(old => {
+          const next = new Set(old);
+          next.delete(DOMINOS_SCOPE_KEY);
+          return next;
+        })}>Include Domino’s Q2</button>
+      </p>}
       <AccuracyOverview res={res} method={method} excludedKeys={excludedKeys} />
       <section className="mt-workspace" aria-label="Contract-quarter explorer">
         <ContractWorkbench res={res} selectedKey={contractKey} onOpen={setContractKey} />

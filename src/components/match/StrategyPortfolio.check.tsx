@@ -6,6 +6,8 @@ import type { IndexRow, MatchIndex } from "../../lib/matchIndex";
 import type { MkInput } from "../../lib/mkTests";
 import { runPipeline, type PipelineResult } from "../../lib/pipeline";
 import { StrategyPortfolio } from "./StrategyPortfolio";
+import { HistoricalTradeReplay } from "./HistoricalTradeReplay";
+import { defaultScopeExclusions, DOMINOS_SCOPE_KEY } from "./shared";
 import { Results, type KMethod, type Split } from "./Results";
 
 const strikes = [90, 95, 100, 105, 110];
@@ -31,12 +33,12 @@ const loadTicks = async (row: IndexRow) => strikes.map((strike, i) => {
   const p = 1 - Phi((strike - 100) / 5);
   return { marketTicker: row.marketTickers[i], strike, ticks: [{ t: earlier - 3600, p, bid: p - 0.01, ask: p + 0.01, oi: 20, vol: 400 }] };
 });
-const pipeline = runPipeline(csv, index, { loadTicks });
+const pipeline = runPipeline(csv, index, { loadTicks, nowTs: earlier });
 
 const noop = () => {};
-function renderResults(res: PipelineResult, method: KMethod, split: Split = "all") {
+function renderResults(res: PipelineResult, method: KMethod, split: Split = "all", excludedKeys = new Set<string>()) {
   return renderToStaticMarkup(
-    <Results res={res} method={method} excludedKeys={new Set()} onMethod={noop} split={split} onSplit={noop}
+    <Results res={res} method={method} excludedKeys={excludedKeys} onMethod={noop} split={split} onSplit={noop}
       traceKey="" onTrace={noop} onDrill={noop} onToggleExcluded={noop} onExcludeKeys={noop} onRestoreAll={noop} />,
   );
 }
@@ -80,7 +82,7 @@ for (const { name, revisions, settlementValue, dropped } of scenarios) {
       assert.deepEqual(res.tests.updates.map(({ matchKey }) => matchKey), [res.rows.at(-1)!.key]);
       assert.equal(res.inputs.find(({ eventTicker }) => eventTicker === "KXENDED-SALES")!.A, null);
       const markup = renderResults(res, method, "T2");
-      assert.match(markup, /0 contracts · 1 estimate update/, "the selected method scores just the T1 control");
+      assert.match(markup, /0 contracts · 0 estimate updates/, "the T2 count excludes T1 control revisions");
       assert.match(markup, /Includes all groups/, "the strategy section identifies its scope under the T2 filter");
       assert.match(markup, /No eligible candidates/);
       assert.match(markup, /Estimated capacity \(proxy\)<\/dt><dd>\$0<small>0 contracts/);
@@ -106,4 +108,53 @@ test("period comparisons use paired revisions and give each contract one vote", 
   assert.match(markup, /2 paired contracts/);
   assert.match(markup, /95% CI/);
   assert.match(markup, /directional only/i);
+});
+
+test("Domino’s scope review targets only FY2026 Q2 SSS and preserves the full sample", async () => {
+  const other = "DPZ|sss (y/y)|2026|Q3";
+  assert.deepEqual([...defaultScopeExclusions([{ key: other }, { key: "DPZ|revenue|2026|Q2" }])], []);
+  const keys = [DOMINOS_SCOPE_KEY, other];
+  const input = (matchKey: string, M: number): MkInput => ({
+    matchKey, M, A: 100, K: 100, C: null, sigmaK: null, tier: "T1",
+  });
+  const res = { ...await pipeline, inputs: [input(keys[0], 160), input(keys[1], 120)] };
+  const excluded = defaultScopeExclusions(keys.map(key => ({ key })));
+  assert.deepEqual([...excluded], [DOMINOS_SCOPE_KEY]);
+  const filtered = renderResults(res, "pdf", "all", excluded);
+  assert.match(filtered, /All 2 contract-quarters: <b>40.0 pp<\/b>/);
+  assert.match(filtered, /Included 1: <b>20.0 pp<\/b>/);
+  assert.match(filtered, /Restore all/);
+  const full = renderResults(res, "pdf");
+  assert.match(full, /2 contracts · 2 estimate updates/);
+  assert.doesNotMatch(full, /Exclusion sensitivity/);
+});
+
+test("historical replay displays dollar gains, losses, abstentions and contract exclusions", async () => {
+  const settled = event("REPLAY");
+  const result = await runPipeline([
+    header,
+    "REPLAY|Demo Sales|2026|Q3,2026-09-30,END_OF_QUARTER,2026-10-20T18:00Z,110,95,104,USD,T1,",
+  ].join("\n"), { ...index, rows: [settled] }, {
+    loadTicks: async row => (await loadTicks(row)).map(market => ({
+      ...market, closeTs, outcome: market.strike < 104 ? "yes" : "no",
+      ticks: [...market.ticks, { t: earlier + 60, p: 0.56, bid: 0.55, ask: 0.58, oi: 20, vol: 80 }],
+    })),
+  });
+  const render = (excludedKeys: Set<string>) => renderToStaticMarkup(
+    <HistoricalTradeReplay rows={result.rows} excludedKeys={excludedKeys} />,
+  );
+  const markup = render(new Set());
+  assert.match(markup, /Historical trade results by period and forecast rule/);
+  const mid = markup.split("Period 2 · Mid")[1].split("</tbody>")[0];
+  assert.match(mid, /M Science only[\s\S]*?\+\$8\.40/);
+  assert.match(mid, /Consensus only[\s\S]*?-\$9\.00/);
+  assert.match(mid, /Both agree[\s\S]*?No qualifying trade/);
+  assert.match(render(new Set([result.rows[0].key])), /No qualifying historical trades/);
+});
+
+test("the portfolio excludes a closed market even without a numeric actual", async () => {
+  const result = await runPipeline(csv, index, { loadTicks, nowTs: closeTs });
+  const markup = renderResults(result, "median");
+  assert.match(markup, /Market closed before this analysis/);
+  assert.match(markup, /No eligible candidates/);
 });

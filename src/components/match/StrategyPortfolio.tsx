@@ -35,6 +35,7 @@ const EXCLUSION_LABELS: Record<PortfolioExclusionReason, string> = {
   OUT_OF_LADDER: FLAG_LABELS.OUT_OF_LADDER,
   LOW_QUALITY: FLAG_LABELS.LOW_QUALITY,
   REPORTED: "Outcome already reported",
+  CLOSED: "Market closed before this analysis",
   MISSING_EVENT_TICKER: "Missing market event",
   MISSING_ESTIMATE_TIME: "Missing publication timestamp",
   TOO_LATE: "Fewer than 3 days before the report",
@@ -65,11 +66,6 @@ function Unavailable() {
 function APE({ value, change = false }: { value: number | null; change?: boolean }) {
   if (value === null || !Number.isFinite(value)) return <Unavailable />;
   return <>{change ? signedPercent.format(value) : pctTxt(value)}</>;
-}
-
-function MeanDifference({ first, second }: { first: number | null; second: number | null }) {
-  if (first === null || second === null) return <Unavailable />;
-  return <>{percentagePoints.format((first - second) * 100)} pp</>;
 }
 
 function PairedDifference({ label, comparison }: { label: string; comparison: PairedT }) {
@@ -113,13 +109,13 @@ function PeriodTile({ period, number, maxMean }: { period: PeriodSummary; number
         </tbody>
         {compareEarly && (
           <tbody>
-            <tr><th colSpan={4} scope="rowgroup">% change from period 1</th></tr>
+            <tr><th colSpan={4} scope="rowgroup">% change from period 1 · same contracts</th></tr>
             {SOURCES.map(({ key, label }) => (
               <tr key={key}>
                 <th scope="row">{label}</th>
                 <td><APE value={period[key].changeFromEarly.mean} change /></td>
                 <td><APE value={period[key].changeFromEarly.median} change /></td>
-                <td />
+                <td>{period[key].earlyMinusCurrent.n}</td>
               </tr>
             ))}
           </tbody>
@@ -206,7 +202,7 @@ export function StrategyPortfolio({ inputs, keyDisplay, reportedMatchKeys }: {
     () => buildPortfolio(inputs, { limit, participationRate: participation / 100, reportedMatchKeys }),
     [inputs, limit, participation, reportedMatchKeys],
   );
-  const [early, , late] = periods;
+  const [, , late] = periods;
   const summaries = periods.flatMap((period) => SOURCES.map(({ key }) => period[key]));
   const maxMean = Math.max(0, ...summaries.map(({ mean }) => mean ?? 0)) || 1;
   const hasTiming = summaries.some(({ n }) => n > 0);
@@ -242,13 +238,18 @@ export function StrategyPortfolio({ inputs, keyDisplay, reportedMatchKeys }: {
           <dd>{totals.consensusConfirmed} of {candidates.length}<small>Same direction relative to Kalshi</small></dd>
         </div>
       </dl>
+      {candidates.length === 0 && <div className="mt-warn"><b>No eligible candidates among {inputs.length} publications.</b>
+        <ul>{(Object.keys(EXCLUSION_LABELS) as (keyof typeof EXCLUSION_LABELS)[]).map(reason => {
+          const n = exclusions.filter(row => row.reasons.includes(reason)).length;
+          return n > 0 ? <li key={reason}>{EXCLUSION_LABELS[reason]} · {n}</li> : null;
+        })}</ul><small>A publication can have several exclusion reasons.</small></div>}
       <p className="muted">Capacity applies the participation rate to cumulative contracts traded across the event ladder through the as-of cutoff, using a $1 maximum payout per contract. Both dollar figures are research proxies. Executable sizing requires order-book depth and fill information.</p>
 
       <h5 className="mt-strategy-subtitle">Forecast error by period</h5>
       <p className="muted">Absolute percentage error (APE) measures the size of the miss. Revisions are averaged once per contract-quarter within each period. N is the number of contracts with a usable forecast for each source.</p>
       <p className="mt-strategy-headline">
-        M Science mean APE, Early − Late <b><MeanDifference first={early.m.mean} second={late.m.mean} /></b>
-        <span className="muted"> Negative means lower early error. Below, a negative change means error fell from period 1. A change requires a nonzero early value.</span>
+        <PairedDifference label="M Science mean APE, Early − Late" comparison={late.m.earlyMinusCurrent} />
+        <span className="muted"> Lower early error gives a negative gap. Each timing comparison uses only contracts present in both periods for that source. Percentage changes require a nonzero early baseline.</span>
       </p>
       {!hasTiming && <p className="muted">Timing needs a usable reported outcome and a publication 3 to 90 days before a known report date.</p>}
       <div className="mt-legend mt-strategy-legend">

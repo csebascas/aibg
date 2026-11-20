@@ -117,6 +117,17 @@ near(r0.d, 4 / 104 - 6 / 104, 1e-12, "d = absErrK - absErrM"); near(r0.zA!, 0.8,
 near(r0.mMinusK, 6 / 104 - 4 / 104, 1e-12, "mMinusK = absErrM - absErrK");
 ok(r0.sgnM === 1 && r0.sgnA === 1 && r0.sgnC === -1, "direction signs");
 
+const pairedConsensus = runMkTests([
+  { matchKey: "test", tier: "T1", A: 10, M: 10, C: 11, K: 9, sigmaK: 1 },
+  { matchKey: "test", tier: "T1", A: 10, M: 10, C: null, K: 100, sigmaK: 1 },
+]);
+near(pairedConsensus.groups[0].c.paired.meanD, 0, 1e-12, "both sides of the consensus comparison use the same publications");
+ok(pairedConsensus.groups[0].c.direction.hits === 1, "consensus direction uses the paired market snapshot");
+const zeroMarket = runMkTests([{ matchKey: "negative actual", tier: "T1", A: -2, M: -1, K: 0, C: -1, sigmaK: 1 }]);
+near(zeroMarket.rows[0].errM, 0.5, 1e-12, "above-actual forecast has positive signed error even when actual is negative");
+near(zeroMarket.groups[0].m.paired.meanD, 0.5, 1e-12, "zero market guess is valid for forecast accuracy");
+ok(zeroMarket.groups[0].meanGapMK === null, "a relative gap divided by a zero market guess is unavailable");
+
 // Lead-time analysis uses the exact effective estimate timestamp and a public report timestamp;
 // it must not fall back to market close when the report time is unavailable.
 const timed = residuals([

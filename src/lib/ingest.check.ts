@@ -25,6 +25,9 @@ ok(parseEstimateTs("2026-10-16T01:00Z")!.date === "2026-10-15", "ET calendar dat
 ok(parseEstimateTs("2026-10-15")!.dateOnly && parseEstimateTs("2026-10-15")!.ts === null, "date only");
 ok(parseEstimateTs("2026-02-30") === null && parseEstimateTs("soon") === null && parseEstimateTs("2026-10-15 25:00") === null, "junk datetimes rejected");
 
+ok(parseEstimateTs("2026-11-01 01:30 EST")!.ts! - parseEstimateTs("2026-11-01 01:30 EDT")!.ts! === 3600, "explicit EST and EDT distinguish the repeated hour");
+ok(parseEstimateTs("2026-10-15T14:30:00.750Z")!.ts === Date.UTC(2026, 9, 15, 14, 30, 0, 750) / 1000, "subsecond publication times preserve consensus ordering");
+
 // Happy path + unit conversion (USD (B) -> dollars) + audit.
 {
   const { r, a } = run(row());
@@ -94,7 +97,7 @@ bad({ type: "MID_QUARTER" }, "estimate_type");
   const { r } = run(raw, h);
   ok(r.clean.length === 1 && r.rejected.length === 0, "raw MScience rows are pivoted into one analysis row");
   const x = r.clean[0];
-  ok(x.keyDisplay === KEY && x.periodEnd === "2026-09-30" && x.periodEndTrusted === false && x.sourceTimeReliable === false, "raw fields build the expected key while marking export dates untrusted as fiscal period ends");
+  ok(x.keyDisplay === KEY && x.periodEnd === "2026-09-30" && x.periodEndTrusted === false && x.sourceTimeReliable === true, "raw fields build the expected key while marking export dates untrusted as fiscal period ends");
   ok(x.companyName === "Example Widgets Inc", "company name remains browser-local for public-series discovery");
   ok(x.M === 9.5e9 && x.C === 9.4e9 && x.A === 9.7e9, "estimate consensus and reported values are mapped by metric type");
 }
@@ -107,6 +110,54 @@ bad({ type: "MID_QUARTER" }, "estimate_type");
   const { r } = run(raw, h);
   ok(r.clean.length === 1 && r.rejected.length === 0, "time-only last modified is accepted using start date");
   ok(r.clean[0].estimateDate === "2025-08-06" && r.clean[0].estimateTs === null && r.clean[0].dateOnly, "time-only last modified becomes a date-only observation");
+}
+
+// A date-only consensus from the same date might have arrived after a timed estimate.
+{
+  const h = "METRIC_VALUE,START_DATE,END_DATE,LAST_MODIFIED,AF_METRIC_UNIT,AF_YEAR_NUM,AF_QUARTER_NUM,TICKER_SYMBOL,METRIC_NAME,METRIC_TYPE";
+  const raw = [
+    "4,8/6/25,2025-09-30,8/6/25 10:00,%,2025,3,ZZZZ,Widgets,Estimate",
+    "5,8/6/25,2025-09-30,33:35.0,%,2025,3,ZZZZ,Widgets,Consensus",
+    "3,8/5/25,2025-09-30,8/5/25 12:00,%,2025,3,ZZZZ,Widgets,Consensus",
+    "6,8/6/25,2025-09-30,33:35.0,%,2025,3,ZZZZ,Widgets,Estimate",
+  ].join("\n");
+  const { r } = run(raw, h);
+  ok(r.clean.find(x => !x.dateOnly)?.C === 3, "timed forecast excludes an untimed same-day consensus");
+  ok(r.clean.find(x => x.dateOnly)?.C === 5, "date-only forecast can use consensus by end of date");
+}
+
+// Raw rows can contain mixed periods, units and geographic series under identical labels.
+{
+  const h = "METRIC_VALUE,START_DATE,END_DATE,LAST_MODIFIED,AF_METRIC_UNIT,AF_YEAR_NUM,AF_QUARTER_NUM,TICKER_SYMBOL,METRIC_NAME,METRIC_TYPE,PERIOD,COUNTRY";
+  const source = (value: number, date: string, kind: string, unit = "USD (M)", period = "fiscal_quarter", geo = "US") =>
+    [value, "2026-07-01", "2026-07-01", date, unit, 2026, 2, "ZZZZ", "Widgets", kind, period, geo].join(",");
+  const estimates = [
+    source(9, "2026-07-01 10:00", "Estimate", "USD (B)"),
+    source(99, "2026-07-01 09:00", "Estimate", "USD (B)", "fiscal_year"),
+    source(10, "2026-07-08 10:00", "Estimate", "USD (B)"),
+  ];
+  const support = [
+    source(9000, "2026-07-01 08:00", "Consensus"),
+    source(11, "2026-07-01 09:00", "Consensus", "EUR (B)"),
+    source(15, "2026-07-01 09:30", "Consensus", "USD (B)", "fiscal_quarter", "UK"),
+    source(30, "2026-07-01 09:45", "Consensus", "USD (B)", "fiscal_year"),
+    source(9400, "2026-07-08 10:00", "Reported"),
+    source(77, "2026-07-20 10:00", "Reported", "USD (B)", "fiscal_semiannual"),
+  ];
+  const { r } = run([...estimates, ...support].join("\n"), h);
+  ok(r.clean.length === 1 && r.clean[0].M === 9e9 && r.clean[0].C === 9e9 && r.clean[0].A === 9.4e9,
+    "native row units are independently converted and incompatible periods, currencies and scopes cannot leak into the join");
+  ok(r.rejected.some(x => x.column === "period") && r.dropped.length === 1 && r.reportedMatchKeys.size === 1,
+    "annual forecast rejected and update published with first reported value excluded");
+  const ambiguous = run([estimates[0], source(11, "2026-07-02 12:00", "Estimate", "USD (B)", "fiscal_quarter", "UK")].join("\n"), h).r;
+  ok(ambiguous.clean.length === 0 && ambiguous.rejected.length === 2, "one quarterly key cannot blend forecasts from different countries");
+  const sameDay = run([estimates[0], source(9400, "2026-07-01", "Reported")].join("\n"), h).r;
+  ok(sameDay.clean.length === 0 && sameDay.dropped.length === 1, "forecast on date-only release day cannot be established as pre-release");
+  const collisions = run([estimates[0], estimates[0], estimates[0].replace(/^9,/, "8,")].join("\n"), h).r;
+  ok(collisions.clean.length === 2 && collisions.dropped.length === 1,
+    "native duplicate copies count once and differing forecasts with the same decision time remain visible");
+  const mixed = run([estimates[0], support[0], source(9200, "2026-07-01 08:00", "Consensus")].join("\n"), h).r;
+  ok(mixed.clean[0].C === null, "conflicting most-recent consensus values do not depend on file order");
 }
 
 // Missing required column.

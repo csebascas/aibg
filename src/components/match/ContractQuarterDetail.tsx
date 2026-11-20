@@ -5,7 +5,7 @@ import type { PipelineResult, PipelineRow } from "../../lib/pipeline";
 import { asOfFor } from "../../lib/prices";
 import type { KMethod } from "./Results";
 import { AtThatMoment } from "./AtThatMoment";
-import { compact, pctTxt, utc } from "./shared";
+import { compact, pctTxt, ppTxt, utc } from "./shared";
 import { PdfChart } from "./PdfChart";
 
 type Moment = { row: PipelineRow; at: number; M: number; K: number; A: number; delta: number };
@@ -30,7 +30,7 @@ function MarketEstimateEvidence({ row, method }: { row: PipelineRow; method: KMe
 
 function momentsFor(res: PipelineResult, contractKey: string, method: KMethod): Moment[] {
   return res.rows.flatMap((row) => {
-    if (row.key !== contractKey || row.status !== "scored" || !row.row || !row.k || !row.input || row.input.A === null) return [];
+    if (row.key !== contractKey || row.status !== "scored" || !row.row || !row.k || !row.input || (row.input.A === null || row.input.A === 0)) return [];
     const K = method === "median" ? row.k.KMedianInterp : row.input.K;
     if (K === null) return [];
     const A = Math.abs(row.input.A);
@@ -43,7 +43,7 @@ export function ContractQuarterDetail({ res, contractKey, method, onTrace }: { r
   const [activeLine, setActiveLine] = useState<number | null>(null);
   useEffect(() => setActiveLine(moments.at(-1)?.row.row?.line ?? null), [contractKey, moments]);
   const active = moments.find((m) => m.row.row?.line === activeLine) ?? moments.at(-1) ?? null;
-  if (!active) return <aside className="mt-inspector-empty"><h3>No scored estimates</h3><p>This contract-quarter has no reported comparison yet.</p></aside>;
+  if (!active) return <aside className="mt-inspector-empty"><h3>No scored estimates</h3><p>A percentage comparison requires a usable market estimate and a nonzero reported value.</p></aside>;
   const errors = moments.map((m) => ({ m: Math.abs(m.M - m.A) / Math.abs(m.A), k: Math.abs(m.K - m.A) / Math.abs(m.A) }));
   const maxError = Math.max(.005, ...errors.flatMap((e) => [e.m, e.k]));
   const x = (i: number) => 38 + (moments.length === 1 ? 245 : (i * 490) / (moments.length - 1));
@@ -54,11 +54,11 @@ export function ContractQuarterDetail({ res, contractKey, method, onTrace }: { r
   const timing = moments.some((m) => m.row.row?.dateOnly) ? "Kalshi uses the supplied time where available; date-only rows use the prior market close" : "Kalshi sampled at each exact publication time";
   return <section className="mt-quarter-detail" aria-live="polite">
     <header><div className="mt-quarter-title-row"><div><h3>{active.row.keyDisplay}</h3><p>{moments.length} M Science {moments.length === 1 ? "estimate" : "estimates"} · {timing}</p></div><a className="btn mt-kalshi-button" href={kalshiEventUrl(active.row.event!.eventTicker)} target="_blank" rel="noreferrer" onClick={(e) => { e.preventDefault(); openExternal(kalshiEventUrl(active.row.event!.eventTicker)); }}>Open on Kalshi ↗</a></div></header>
-    <p className="mt-k-method"><b>How Kalshi becomes a number:</b> it lists several &ldquo;above X?&rdquo; contracts. At this timestamp, the app uses the strike where that probability ladder crosses 50% as Kalshi&rsquo;s middle estimate. It never uses a price from after the M Science publication.</p>
+    <p className="mt-k-method"><b>How Kalshi becomes a number:</b> it lists several &ldquo;above X?&rdquo; contracts. {method === "median" ? "The market estimate is the strike where the probability ladder crosses 50%." : "The market estimate is the mean of a normal distribution fitted to the ladder."} It never uses a price from after the M Science publication.</p>
     <MarketEstimateEvidence row={active.row} method={method} />
     <div className="mt-forecast-cards" aria-label="Selected forecast comparison"><div><span>M Science estimate</span><b>{compact(active.M)}</b></div><div><span>Kalshi market estimate</span><b>{compact(active.K)}</b><small>at {published(active)}</small></div><div><span>Actual reported</span><b>{compact(active.A)}</b></div></div>
     <div className="mt-quarter-chart"><div className="mt-chart-title"><b>Distance from actual</b><span>Lower is closer</span></div><svg viewBox="0 0 570 180" role="img" aria-label="M Science and Kalshi percentage error at each publication time; lower values are closer to actual"><line x1="38" x2="528" y1={y(0)} y2={y(0)} className="mt-q-actual" /><text x="8" y={y(maxError) + 4}>{pctTxt(maxError)}</text><text x="15" y={y(0) + 4}>0%</text><path d={line("k")} className="mt-q-k" /><path d={line("m")} className="mt-q-m" />{moments.map((m, i) => <g key={m.row.row!.line} onClick={() => pick(m)} className="mt-q-point"><circle cx={x(i)} cy={y(errors[i].k)} r="4" className="mt-q-k-fill" /><rect x={x(i) - 4} y={y(errors[i].m) - 4} width="8" height="8" className="mt-q-m-fill" /><text x={x(i)} y="171" textAnchor="middle">{new Date(m.at * 1000).toLocaleDateString(undefined, { month: "short", day: "numeric" })}</text></g>)}</svg><div className="mt-quarter-legend"><span><i className="mt-q-m-fill" />M Science error</span><span><i className="mt-q-k-fill" />Kalshi error at publish</span><span><i className="mt-q-actual-swatch" />Actual = 0% error</span></div></div>
-    <div className="mt-timeline-labels"><span>Published</span><span>M Science</span><span>Kalshi then</span><span>Actual</span><span>Result</span></div><div className="mt-timeline" role="list" aria-label="Estimate timeline">{moments.map((m) => <button key={m.row.row!.line} role="listitem" className={m.row.row!.line === activeLine ? "active" : ""} onClick={() => pick(m)}><time>{published(m)}</time><b>{compact(m.M)}</b><span><b>{compact(m.K)}</b></span><span><b>{compact(m.A)}</b></span><strong className={m.delta < 0 ? "win-m" : m.delta > 0 ? "win-k" : ""}>{m.delta < 0 ? `M Science closer · ${pctTxt(Math.abs(m.delta))}` : m.delta > 0 ? `Kalshi closer · ${pctTxt(m.delta)}` : "Same miss"}</strong></button>)}</div>
+    <div className="mt-timeline-labels"><span>Published</span><span>M Science</span><span>Kalshi then</span><span>Actual</span><span>Result</span></div><div className="mt-timeline" role="list" aria-label="Estimate timeline">{moments.map((m) => <button key={m.row.row!.line} role="listitem" className={m.row.row!.line === activeLine ? "active" : ""} onClick={() => pick(m)}><time>{published(m)}</time><b>{compact(m.M)}</b><span><b>{compact(m.K)}</b></span><span><b>{compact(m.A)}</b></span><strong className={m.delta < 0 ? "win-m" : m.delta > 0 ? "win-k" : ""}>{m.delta < 0 ? `M Science closer · ${ppTxt(Math.abs(m.delta))}` : m.delta > 0 ? `Kalshi closer · ${ppTxt(m.delta)}` : "Same miss"}</strong></button>)}</div>
     <div className="mt-selected-moment"><span>Selected estimate</span><b>{published(active)}</b><span>M Science <b>{compact(active.M)}</b> · Kalshi then <b>{compact(active.K)}</b> · actual <b>{compact(active.A)}</b></span></div>
     <details className="mt-how mt-price-evidence"><summary><b>View every Kalshi &ldquo;above X?&rdquo; price used at this time</b></summary><AtThatMoment row={active.row} /></details>
     <PdfChart row={active.row} />

@@ -64,6 +64,16 @@ export function selectContracts(rows: MsRow[], index: MatchIndex, audit: AuditLo
         { period_end_date: row.periodEnd, fiscal_anchor_ts: fiscalAnchor, anchor: ev.reportTs === null ? "settlement" : "report" }, { days_after_period_end: Math.round(days), max_allowed: maxD }, ev.eventTicker);
       return;
     }
+    // The public report field is a calendar date. An intraday release time is
+    // unavailable, so same-day estimates cannot establish a pre-report match.
+    if (ev.reportTs != null && Number.isFinite(ev.reportTs)) {
+      const reportDate = new Date(ev.reportTs * 1000).toISOString().slice(0, 10);
+      if (row.estimateDate >= reportDate) {
+        block(row, "on_or_after_report", "Publication is on or after the public report date.",
+          { publication_date: row.estimateDate, report_date: reportDate }, {}, ev.eventTicker);
+        return;
+      }
+    }
     // Kalshi can remain open after a company reports. Preserve the 48-hour
     // buffer only when the source supplied an actual clock time. A date-only
     // raw export is already compared at the preceding market close; applying

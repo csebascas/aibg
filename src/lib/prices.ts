@@ -34,7 +34,7 @@ export interface StrikeObs {
 
 export interface Snapshot { T: number; strikes: StrikeObs[]; flags: "LOW_QUALITY"[]; volume: number }
 
-export interface LadderTicks { marketTicker: string; strike: number; ticks: Tick[] }
+export interface LadderTicks { marketTicker: string; strike: number; ticks: Tick[]; outcome?: "yes" | "no" | null; closeTs?: number | null }
 
 // ── time ──
 
@@ -70,7 +70,7 @@ export function assertNotAfter(obsT: number, T: number, what: string): void {
 // ── snapshot ──
 
 /** Index of the last tick with t <= T (-1 if none). Backward as-of only; never "nearest". */
-function lastIdxAtOrBefore(ticks: Tick[], T: number): number {
+export function lastIdxAtOrBefore(ticks: Tick[], T: number): number {
   let lo = 0, hi = ticks.length - 1, best = -1;
   while (lo <= hi) { const mid = (lo + hi) >> 1; if (ticks[mid].t <= T) { best = mid; lo = mid + 1; } else hi = mid - 1; }
   return best;
@@ -90,7 +90,7 @@ export function observe(l: LadderTicks, T: number, th: Thresholds = DEFAULT_THRE
   }
   const spreadCents = quote ? (quote.ask! - quote.bid!) * 100 : null;
   let used: Tick | null = null, source: PriceSource = "none", p: number | null = null;
-  if (quote && spreadCents! <= th.spreadCapCents) { used = quote; source = "mid"; p = (quote.bid! + quote.ask!) / 2; }
+  if (quote && spreadCents! <= th.spreadCapCents + 1e-10) { used = quote; source = "mid"; p = (quote.bid! + quote.ask!) / 2; }
   else if (trade) { used = trade; source = "last_trade"; p = trade.p; }
   if (used) assertNotAfter(used.t, T, `${l.marketTicker} ${source}`);
   const ageSec = used ? T - used.t : null;
@@ -120,7 +120,10 @@ export async function loadTicks(ev: IndexRow): Promise<LadderTicks[]> {
     const id = path.split("/").pop()!;
     const meta = await loadMeta("kalshi", id);
     const strike = meta.strike ?? ev.strikes[i];
-    return strike === undefined || strike === null ? null : { marketTicker: id, strike, ticks: await loadMinutes(meta) };
+    if (strike == null) return null;
+    const closeTs = meta.closeTime ? Date.parse(meta.closeTime) / 1000 : null;
+    const ladder: LadderTicks = { marketTicker: id, strike, ticks: await loadMinutes(meta), outcome: meta.outcome, closeTs };
+    return ladder;
   }));
   return out.filter((x): x is LadderTicks => x !== null);
 }
