@@ -126,6 +126,20 @@ assert.deepEqual(new Map(ranked.exclusions.map(({ matchKey, reasons }) => [match
   ["mid", ["SUPERSEDED"]],
 ]));
 
+const mixedOutcomes = buildPortfolio([
+  openEstimate("reported-event", { matchKey: "earlier blank revision", estimateTs: reportTs - 5 * 86400 }),
+  openEstimate("open-event"),
+  openEstimate("reported-event", { matchKey: "revision with outcome", estimateTs: reportTs - 4 * 86400, A: 104, K: null }),
+  openEstimate("reported-event", { matchKey: "later blank revision" }),
+], options);
+assert.deepEqual(mixedOutcomes.candidates.map(({ eventTicker }) => eventTicker), ["open-event"],
+  "an outcome on an unusable fit excludes every revision of that event");
+assert.deepEqual(new Map(mixedOutcomes.exclusions.map(({ matchKey, reasons }) => [matchKey, reasons])), new Map([
+  ["earlier blank revision", ["REPORTED"]],
+  ["revision with outcome", ["REPORTED", "INVALID_K"]],
+  ["later blank revision", ["REPORTED"]],
+]));
+
 const exclusionCases: [string, Partial<MkInput>, PortfolioExclusionReason[]][] = [
   ["reported", { A: 0 }, ["REPORTED"]],
   ["missing market", { K: null }, ["INVALID_K"]],

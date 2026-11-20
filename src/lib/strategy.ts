@@ -154,7 +154,7 @@ export interface PortfolioResult {
 
 const finite = (value: number | null | undefined): value is number => typeof value === "number" && Number.isFinite(value);
 
-function assessCandidate(row: MkInput, participationRate: number): PortfolioCandidate | PortfolioExclusion {
+function assessCandidate(row: MkInput, participationRate: number, reportedEvents: ReadonlySet<string>): PortfolioCandidate | PortfolioExclusion {
   const { matchKey, M, C, K, sigmaK, volume } = row;
   const eventTicker = row.eventTicker?.trim() ? row.eventTicker : null;
   const estimateTs = finite(row.estimateTs) ? row.estimateTs : null;
@@ -164,7 +164,7 @@ function assessCandidate(row: MkInput, participationRate: number): PortfolioCand
   const hasVolume = finite(volume) && volume > 0;
   const days = estimateLeadTime(row);
   const reasons: PortfolioExclusionReason[] = [];
-  if (row.A !== null) reasons.push("REPORTED");
+  if (row.A !== null || (eventTicker !== null && reportedEvents.has(eventTicker))) reasons.push("REPORTED");
   if (eventTicker === null) reasons.push("MISSING_EVENT_TICKER");
   if (estimateTs === null) reasons.push("MISSING_ESTIMATE_TIME");
   if (days !== null && days < 3) reasons.push("TOO_LATE");
@@ -211,10 +211,16 @@ function superseded({ matchKey, eventTicker, estimateTs, warnings }: PortfolioCa
 
 /** Rank the newest eligible publication snapshot per event by the volume-based upside proxy. */
 export function buildPortfolio(inputs: MkInput[], { participationRate, limit }: PortfolioOptions): PortfolioResult {
+  // A revision can establish the event's outcome even if its own snapshot cannot qualify.
+  const reportedEvents = new Set<string>();
+  for (const { A, eventTicker } of inputs) {
+    if (A !== null && eventTicker) reportedEvents.add(eventTicker);
+  }
+
   const newestByEvent = new Map<string, PortfolioCandidate>();
   const exclusions: PortfolioExclusion[] = [];
   for (const row of inputs) {
-    const candidate = assessCandidate(row, participationRate);
+    const candidate = assessCandidate(row, participationRate, reportedEvents);
     if ("reasons" in candidate) {
       exclusions.push(candidate);
       continue;
