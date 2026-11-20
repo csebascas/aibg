@@ -181,13 +181,17 @@ function PortfolioExclusions({ exclusions, keyDisplay }: { exclusions: Portfolio
   );
 }
 
-export function StrategyPortfolio({ inputs, keyDisplay }: { inputs: MkInput[]; keyDisplay: Map<string, string> }) {
+export function StrategyPortfolio({ inputs, keyDisplay, reportedMatchKeys }: {
+  inputs: MkInput[];
+  keyDisplay: Map<string, string>;
+  reportedMatchKeys: ReadonlySet<string>;
+}) {
   const [limit, setLimit] = useState(10);
   const [participation, setParticipation] = useState(5);
   const { periods, excluded } = useMemo(() => threePeriodSummary(inputs), [inputs]);
   const { candidates, exclusions, totals } = useMemo(
-    () => buildPortfolio(inputs, { limit, participationRate: participation / 100 }),
-    [inputs, limit, participation],
+    () => buildPortfolio(inputs, { limit, participationRate: participation / 100, reportedMatchKeys }),
+    [inputs, limit, participation, reportedMatchKeys],
   );
   const [early, , late] = periods;
   const summaries = periods.flatMap((period) => SOURCES.map(({ key }) => period[key]));
@@ -224,7 +228,7 @@ export function StrategyPortfolio({ inputs, keyDisplay }: { inputs: MkInput[]; k
           <dd>{totals.consensusConfirmed} of {candidates.length}<small>Same direction relative to Kalshi</small></dd>
         </div>
       </dl>
-      <p className="muted">Capacity applies the participation rate to cumulative contracts traded across the event ladder at publication, using a $1 maximum payout per contract. Both dollar figures are research proxies. Executable sizing requires order-book depth and fill information.</p>
+      <p className="muted">Capacity applies the participation rate to cumulative contracts traded across the event ladder through the as-of cutoff, using a $1 maximum payout per contract. Both dollar figures are research proxies. Executable sizing requires order-book depth and fill information.</p>
 
       <h5 className="mt-strategy-subtitle">Forecast error by period</h5>
       <p className="muted">Absolute percentage error (APE) measures the size of the miss. Revisions are averaged once per contract-quarter within each period. N is the number of contracts with a usable forecast for each source.</p>
@@ -253,7 +257,7 @@ export function StrategyPortfolio({ inputs, keyDisplay }: { inputs: MkInput[]; k
         <p className="mt-strategy-empty">
           <b>No eligible candidates.</b>{" "}
           {inputs.length
-            ? "Ranking requires an unreported event with a usable publication-time Kalshi snapshot, positive traded volume, and a directional forecast gap."
+            ? "Ranking requires an unreported event with a usable as-of Kalshi snapshot, positive traded volume, and a directional forecast gap."
             : "No matched publications with a Kalshi snapshot are available under the current filters."}
         </p>
       )}

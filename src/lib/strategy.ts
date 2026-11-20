@@ -125,7 +125,7 @@ export interface PortfolioCandidate {
   /** Consensus minus K, in the same units as K. */
   consensusDivergence: number | null;
   consensusAgreement: "agrees" | "disagrees" | "neutral" | "missing";
-  /** Cumulative contracts traded across the event ladder at publication. */
+  /** Cumulative contracts traded across the event ladder through the as-of cutoff. */
   volume: number;
   capacityContracts: number;
   /** Capacity proxy using the $1 maximum payout per contract. */
@@ -138,6 +138,8 @@ interface PortfolioOptions {
   /** Fraction of cumulative as-of volume used in the capacity proxy. */
   participationRate: number;
   limit: number;
+  /** Uploaded outcomes may come from revisions missing an eligible Kalshi snapshot. */
+  reportedMatchKeys?: ReadonlySet<string>;
 }
 
 export interface PortfolioResult {
@@ -154,7 +156,7 @@ export interface PortfolioResult {
 
 const finite = (value: number | null | undefined): value is number => typeof value === "number" && Number.isFinite(value);
 
-function assessCandidate(row: MkInput, participationRate: number, reportedEvents: ReadonlySet<string>): PortfolioCandidate | PortfolioExclusion {
+function assessCandidate(row: MkInput, participationRate: number, reported: boolean): PortfolioCandidate | PortfolioExclusion {
   const { matchKey, M, C, K, sigmaK, volume } = row;
   const eventTicker = row.eventTicker?.trim() ? row.eventTicker : null;
   const estimateTs = finite(row.estimateTs) ? row.estimateTs : null;
@@ -164,7 +166,7 @@ function assessCandidate(row: MkInput, participationRate: number, reportedEvents
   const hasVolume = finite(volume) && volume > 0;
   const days = estimateLeadTime(row);
   const reasons: PortfolioExclusionReason[] = [];
-  if (row.A !== null || (eventTicker !== null && reportedEvents.has(eventTicker))) reasons.push("REPORTED");
+  if (reported) reasons.push("REPORTED");
   if (eventTicker === null) reasons.push("MISSING_EVENT_TICKER");
   if (estimateTs === null) reasons.push("MISSING_ESTIMATE_TIME");
   if (days !== null && days < 3) reasons.push("TOO_LATE");
@@ -210,17 +212,19 @@ function superseded({ matchKey, eventTicker, estimateTs, warnings }: PortfolioCa
 }
 
 /** Rank the newest eligible publication snapshot per event by the volume-based upside proxy. */
-export function buildPortfolio(inputs: MkInput[], { participationRate, limit }: PortfolioOptions): PortfolioResult {
+export function buildPortfolio(inputs: MkInput[], { participationRate, limit, reportedMatchKeys }: PortfolioOptions): PortfolioResult {
+  const hasReportedOutcome = ({ A, matchKey }: MkInput) => A !== null || reportedMatchKeys?.has(matchKey) === true;
   // A revision can establish the event's outcome even if its own snapshot cannot qualify.
   const reportedEvents = new Set<string>();
-  for (const { A, eventTicker } of inputs) {
-    if (A !== null && eventTicker) reportedEvents.add(eventTicker);
+  for (const row of inputs) {
+    if (row.eventTicker?.trim() && hasReportedOutcome(row)) reportedEvents.add(row.eventTicker);
   }
 
   const newestByEvent = new Map<string, PortfolioCandidate>();
   const exclusions: PortfolioExclusion[] = [];
   for (const row of inputs) {
-    const candidate = assessCandidate(row, participationRate, reportedEvents);
+    const reported = hasReportedOutcome(row) || reportedEvents.has(row.eventTicker ?? "");
+    const candidate = assessCandidate(row, participationRate, reported);
     if ("reasons" in candidate) {
       exclusions.push(candidate);
       continue;

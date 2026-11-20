@@ -42,6 +42,10 @@ export function Results({ res, split, onSplit, onTrace, onDrill, traceKey, metho
   const baseTests = useMemo(() => runMkTests(baseInputs), [baseInputs]);
   const baseRows = useMemo(() => baseTests.rows.filter((r) => inSplit(r, split)), [baseTests, split]);
   const inputs = useMemo(() => baseInputs.filter((input) => !excludedKeys.has(input.matchKey)), [baseInputs, excludedKeys]);
+  const reportedMatchKeys = useMemo(
+    () => new Set(res.ingest.clean.flatMap(({ matchKey, A }) => A === null ? [] : [matchKey])),
+    [res.ingest.clean],
+  );
   const tests = useMemo(() => runMkTests(inputs), [inputs]);
   const leadTime = useMemo(() => leadTimeResults(inputs), [inputs]);
   const rows = useMemo(() => tests.rows.filter((r) => inSplit(r, split)), [split, tests]);
@@ -86,7 +90,7 @@ export function Results({ res, split, onSplit, onTrace, onDrill, traceKey, metho
       {g && n > 0 && <OverallAnswer rows={rows} g={g} />}
 
       <LeadTimeTable groups={leadTime} />
-      <StrategyPortfolio inputs={inputs} keyDisplay={disp} />
+      <StrategyPortfolio inputs={inputs} keyDisplay={disp} reportedMatchKeys={reportedMatchKeys} />
 
       {g && n > 0 && (
         <ErrorDifferenceModel s={g.m} allRows={baseRows} excludedKeys={excludedKeys} disp={disp} onToggle={onToggleExcluded} />
