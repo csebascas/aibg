@@ -43,6 +43,9 @@ near(early.c.mean, 2 / 15, "missing consensus revisions do not dilute the mean")
 near(early.c.median, 0.1, "consensus median includes a valid zero error");
 near(early.k.mean, 0.15, "Kalshi counts a forecast even if M Science is missing");
 near(early.k.median, 0.15, "Kalshi median uses its own set of contracts");
+assert.deepEqual([early.mMinusC.n, early.mMinusK.n], [2, 1], "paired counts require both forecasts in the same revision");
+assert.equal(early.mMinusK.ci, null, "one paired contract cannot establish a confidence interval");
+assert.equal(late.mMinusC.meanD, null, "no shared revisions leave the comparison unavailable");
 assert.deepEqual(early.m.changeFromEarly, { mean: null, median: null });
 assert.deepEqual([mid.m.n, mid.c.n, mid.k.n], [2, 1, 2]);
 near(mid.m.mean, 0.15, "a contract can count again in another period");

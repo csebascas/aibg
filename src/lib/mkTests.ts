@@ -21,11 +21,13 @@ export interface MkInput {
   /** The Kalshi ladder's middle guess and its spread (from kEstimate); null when no usable ladder. */
   K: number | null;
   sigmaK: number | null;
-  /** Reported number; null = not reported yet. */
+  /** Uploaded reported number; null when the publication has no actual. */
   A: number | null;
   /** Volume class from kEstimate; rows without one only appear in the "all volume" groups. */
   vol?: MkVol | null;
   eventTicker?: string;
+  /** Public settlement evidence for portfolio eligibility, independent of the uploaded A. */
+  eventSettled?: boolean;
   /** Contracts traded across the event ladder by the as-of timestamp. */
   volume?: number;
   flags?: readonly KFlag[];

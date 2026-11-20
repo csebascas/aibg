@@ -1,6 +1,6 @@
 import { useMemo, useState } from "react";
 import type { KFlag } from "../../lib/kEstimate";
-import { HINT_BELOW, type MkInput } from "../../lib/mkTests";
+import { HINT_BELOW, type MkInput, type PairedT } from "../../lib/mkTests";
 import {
   buildPortfolio, threePeriodSummary,
   type PeriodSummary, type PortfolioCandidate, type PortfolioExclusion, type PortfolioExclusionReason,
@@ -72,6 +72,19 @@ function MeanDifference({ first, second }: { first: number | null; second: numbe
   return <>{percentagePoints.format((first - second) * 100)} pp</>;
 }
 
+function PairedDifference({ label, comparison }: { label: string; comparison: PairedT }) {
+  const { n, meanD, ci, hint } = comparison;
+  return (
+    <span>
+      {label} <b>{meanD === null ? <Unavailable /> : `${percentagePoints.format(meanD * 100)} pp`}</b>
+      <br />{n} paired {n === 1 ? "contract" : "contracts"}
+      {ci && <> · 95% CI {percentagePoints.format(ci[0] * 100)} to {percentagePoints.format(ci[1] * 100)} pp</>}
+      {n === 1 && " · Too few for a confidence interval"}
+      {hint && n > 0 && " · Directional only"}
+    </span>
+  );
+}
+
 function PeriodTile({ period, number, maxMean }: { period: PeriodSummary; number: number; maxMean: number }) {
   const position = (value: number) => pctTxt(value / maxMean, 3);
   const compareEarly = number > 1;
@@ -113,8 +126,8 @@ function PeriodTile({ period, number, maxMean }: { period: PeriodSummary; number
         )}
       </table>
       <p className="mt-strategy-deltas muted">
-        <span>M Science − consensus <b><MeanDifference first={period.m.mean} second={period.c.mean} /></b></span>
-        <span>M Science − Kalshi <b><MeanDifference first={period.m.mean} second={period.k.mean} /></b></span>
+        <PairedDifference label="M Science − consensus" comparison={period.mMinusC} />
+        <PairedDifference label="M Science − Kalshi" comparison={period.mMinusK} />
       </p>
     </article>
   );
@@ -202,6 +215,7 @@ export function StrategyPortfolio({ inputs, keyDisplay, reportedMatchKeys }: {
   return (
     <section className="card card-pad mt-strategy" aria-labelledby="mt-strategy-title">
       <h4 id="mt-strategy-title">Strategy &amp; portfolio</h4>
+      <p className="muted">Includes all groups, using the selected market forecast and contract exclusions.</p>
       <div className="mt-row mt-strategy-controls">
         <label>Top candidates
           <select className="mt-in" value={limit} onChange={(e) => setLimit(Number(e.target.value))}>
@@ -245,7 +259,7 @@ export function StrategyPortfolio({ inputs, keyDisplay, reportedMatchKeys }: {
       <div className="mt-strategy-grid">
         {periods.map((period, i) => <PeriodTile key={period.label} period={period} number={i + 1} maxMean={maxMean} />)}
       </div>
-      <p className="muted">Differences in mean APE are in percentage points (pp) and may use different sets of contracts.</p>
+      <p className="muted">Each comparison uses publications with both forecasts. Differences in APE are averaged within each contract-quarter, then across contracts. Negative values favor M Science.</p>
       {smallSample && <p className="mt-warn">Small samples. Results with fewer than {HINT_BELOW} contracts are directional only.</p>}
       {(excluded.noReportTime > 0 || excluded.tooLate > 0 || excluded.tooEarly > 0) && (
         <p className="muted">Timing exclusions by publication · {excluded.noReportTime} missing report date · {excluded.tooLate} fewer than 3 days early · {excluded.tooEarly} more than 90 days early.</p>

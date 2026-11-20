@@ -1,6 +1,6 @@
 import { median } from "./estimateStats";
 import type { KFlag } from "./kEstimate";
-import { estimateLeadTime, leadTimeLabel, percentageError, type LeadTimeExcluded, type LeadTimeWindow, type MkInput } from "./mkTests";
+import { estimateLeadTime, leadTimeLabel, pairedT, percentageError, type PairedT, type LeadTimeExcluded, type LeadTimeWindow, type MkInput } from "./mkTests";
 
 const PERIODS = [
   { label: "Early", window: "90–31" },
@@ -18,7 +18,8 @@ const PERIOD_INDEX: Record<LeadTimeWindow["label"], PeriodIndex> = {
 };
 
 type Source = "m" | "c" | "k";
-type Revisions = Record<Source, number[]>;
+type Comparison = "mMinusC" | "mMinusK";
+type Revisions = Record<Source | Comparison, number[]>;
 type Contracts = Map<string, Revisions>;
 
 export interface ApeSummary {
@@ -30,7 +31,7 @@ export interface ApeSummary {
   changeFromEarly: { mean: number | null; median: number | null };
 }
 
-export type PeriodSummary = (typeof PERIODS)[number] & Record<Source, ApeSummary>;
+export type PeriodSummary = (typeof PERIODS)[number] & Record<Source, ApeSummary> & Record<Comparison, PairedT>;
 
 export interface ThreePeriodSummary {
   periods: [early: PeriodSummary, mid: PeriodSummary, late: PeriodSummary];
@@ -49,11 +50,16 @@ function relativeChange(current: number | null, early: number | null | undefined
   return current !== null && early ? (current - early) / early : null;
 }
 
-function summarizeSource(contracts: Contracts, source: Source, early?: ApeSummary): ApeSummary {
-  const contractApes: number[] = [];
+function contractMeans(contracts: Contracts, source: keyof Revisions): number[] {
+  const means: number[] = [];
   for (const revisions of contracts.values()) {
-    if (revisions[source].length) contractApes.push(mean(revisions[source]));
+    if (revisions[source].length) means.push(mean(revisions[source]));
   }
+  return means;
+}
+
+function summarizeSource(contracts: Contracts, source: Source, early?: ApeSummary): ApeSummary {
+  const contractApes = contractMeans(contracts, source);
   const n = contractApes.length;
   const meanApe = n ? mean(contractApes) : null;
   const medianApe = n ? median(contractApes) : null;
@@ -83,16 +89,20 @@ export function threePeriodSummary(inputs: MkInput[]): ThreePeriodSummary {
     const contracts = groups[PERIOD_INDEX[label]];
     let revisions = contracts.get(row.matchKey);
     if (!revisions) {
-      revisions = { m: [], c: [], k: [] };
+      revisions = { m: [], c: [], k: [], mMinusC: [], mMinusK: [] };
       contracts.set(row.matchKey, revisions);
     }
     if (m !== null) revisions.m.push(m);
     if (c !== null) revisions.c.push(c);
     if (k !== null) revisions.k.push(k);
+    if (m !== null && c !== null) revisions.mMinusC.push(m - c);
+    if (m !== null && k !== null) revisions.mMinusK.push(m - k);
   }
 
   const summarize = (period: PeriodIndex, early?: PeriodSummary): PeriodSummary => ({
     ...PERIODS[period],
+    mMinusC: pairedT(contractMeans(groups[period], "mMinusC")),
+    mMinusK: pairedT(contractMeans(groups[period], "mMinusK")),
     m: summarizeSource(groups[period], "m", early?.m),
     c: summarizeSource(groups[period], "c", early?.c),
     k: summarizeSource(groups[period], "k", early?.k),
@@ -213,7 +223,8 @@ function superseded({ matchKey, eventTicker, estimateTs, warnings }: PortfolioCa
 
 /** Rank the newest eligible publication snapshot per event by the volume-based upside proxy. */
 export function buildPortfolio(inputs: MkInput[], { participationRate, limit, reportedMatchKeys }: PortfolioOptions): PortfolioResult {
-  const hasReportedOutcome = ({ A, matchKey }: MkInput) => A !== null || reportedMatchKeys?.has(matchKey) === true;
+  const hasReportedOutcome = ({ A, eventSettled, matchKey }: MkInput) =>
+    A !== null || eventSettled === true || reportedMatchKeys?.has(matchKey) === true;
   // A revision can establish the event's outcome even if its own snapshot cannot qualify.
   const reportedEvents = new Set<string>();
   for (const row of inputs) {

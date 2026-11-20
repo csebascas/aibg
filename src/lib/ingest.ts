@@ -22,6 +22,8 @@ export interface MsRow {
 }
 export interface IngestResult {
   clean: MsRow[];
+  /** Validated uploads with an outcome, including publications dropped before forecast matching. */
+  reportedMatchKeys: ReadonlySet<string>;
   rejected: { line: number; column: string; reason: string }[];
   dropped: { line: number; matchKey: string; reason: string }[];
   summary: { rowsIn: number; clean: number; rejected: number; droppedDuplicates: number };
@@ -173,12 +175,13 @@ export function ingestMScienceCsv(text: string, audit: AuditLog): IngestResult {
     // prevent selection from applying a calendar/fiscal sanity gate to them.
     return { ...imported, clean: imported.clean.map((row) => ({ ...row, periodEndTrusted: false, sourceTimeReliable: false })) };
   }
+  const reportedMatchKeys = new Set<string>();
   const rejected: IngestResult["rejected"] = [];
   const dropped: IngestResult["dropped"] = [];
   const { headers: rawHeaders, rows } = parseCsv(text);
   const headers = rawHeaders.map((h) => h.trim().toLowerCase());
   const col = (...names: string[]) => headers.findIndex((h) => names.includes(h));
-  const result = (clean: MsRow[]): IngestResult => ({ clean, rejected, dropped, summary: { rowsIn: rows.length, clean: clean.length, rejected: rejected.length, droppedDuplicates: dropped.length } });
+  const result = (clean: MsRow[]): IngestResult => ({ clean, reportedMatchKeys, rejected, dropped, summary: { rowsIn: rows.length, clean: clean.length, rejected: rejected.length, droppedDuplicates: dropped.length } });
 
   const missing = REQUIRED.filter((c) => col(c) < 0);
   if (missing.length) {
@@ -282,6 +285,7 @@ export function ingestMScienceCsv(text: string, audit: AuditLog): IngestResult {
     const ed = idx.ed >= 0 ? toIsoDate(get(idx.ed)) : null;
     if (ed) earningsDate.set(line, ed);
 
+    if (aRaw !== null) reportedMatchKeys.add(matchKey);
     parsed.push({
       line, matchKey, keyDisplay: rawKey.trim(), parts, periodEnd, estimateType: "END_OF_QUARTER",
       periodEndTrusted: true, sourceTimeReliable: true,
