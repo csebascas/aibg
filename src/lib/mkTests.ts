@@ -4,6 +4,7 @@
 
 import { erfc } from "./analysis";
 import { median, signTestP } from "./estimateStats";
+import type { KFlag } from "./kEstimate";
 
 export type MkTier = "T1" | "T2";
 export type MkVol = "HIGH_VOL" | "LOW_VOL";
@@ -24,6 +25,11 @@ export interface MkInput {
   A: number | null;
   /** Volume class from kEstimate; rows without one only appear in the "all volume" groups. */
   vol?: MkVol | null;
+  eventTicker?: string;
+  /** Contracts traded across the event ladder by the as-of timestamp. */
+  volume?: number;
+  flags?: readonly KFlag[];
+  snapshotQuality?: "ok" | "low";
 }
 
 export interface Resid {
@@ -58,27 +64,36 @@ export interface Excluded { matchKey: string; reason: string }
 const sgn = (x: number) => (x > 0 ? 1 : x < 0 ? -1 : 0);
 const fin = (x: number | null | undefined): x is number => typeof x === "number" && Number.isFinite(x);
 
+export function percentageError(estimate: number, actual: number): number {
+  return (estimate - actual) / actual;
+}
+
+export function estimateLeadTime({ estimateTs, reportTs }: Pick<MkInput, "estimateTs" | "reportTs">): number | null {
+  return fin(estimateTs) && fin(reportTs) ? (reportTs - estimateTs) / 86400 : null;
+}
+
 /** Residuals for every row that has what it needs (M, K, and a non-zero reported A). Others are listed, never dropped silently. */
 export function residuals(inputs: MkInput[]): { rows: Resid[]; excluded: Excluded[] } {
   const rows: Resid[] = [], excluded: Excluded[] = [];
   for (const r of inputs) {
-    if (!fin(r.A)) { excluded.push({ matchKey: r.matchKey, reason: "not reported yet" }); continue; }
-    if (r.A === 0) { excluded.push({ matchKey: r.matchKey, reason: "reported number is 0 (percent error undefined)" }); continue; }
+    const { A } = r;
+    if (!fin(A)) { excluded.push({ matchKey: r.matchKey, reason: "not reported yet" }); continue; }
+    if (A === 0) { excluded.push({ matchKey: r.matchKey, reason: "reported number is 0 (percent error undefined)" }); continue; }
     if (!fin(r.K)) { excluded.push({ matchKey: r.matchKey, reason: "no market middle guess" }); continue; }
     if (r.K === 0) { excluded.push({ matchKey: r.matchKey, reason: "market middle guess is 0 (gap undefined)" }); continue; }
     if (!fin(r.M)) { excluded.push({ matchKey: r.matchKey, reason: "no MScience estimate" }); continue; }
-    const err = (x: number) => (x - r.A!) / r.A!;
+    const err = (x: number) => percentageError(x, A);
     const errM = err(r.M), errK = err(r.K), errC = fin(r.C) ? err(r.C) : null;
     const absErrM = Math.abs(errM), absErrK = Math.abs(errK), absErrC = errC === null ? null : Math.abs(errC);
     rows.push({
       matchKey: r.matchKey, tier: r.tier, vol: r.vol ?? null,
-      daysBeforeReport: fin(r.estimateTs) && fin(r.reportTs) ? (r.reportTs - r.estimateTs) / 86400 : null,
+      daysBeforeReport: estimateLeadTime(r),
       errM, errK, errC, absErrM, absErrK, absErrC,
       d: absErrK - absErrM, dC: absErrC === null ? null : absErrK - absErrC,
       mMinusK: absErrM - absErrK,
-      zA: fin(r.sigmaK) && r.sigmaK > 0 ? (r.A - r.K) / r.sigmaK : null,
+      zA: fin(r.sigmaK) && r.sigmaK > 0 ? (A - r.K) / r.sigmaK : null,
       gapMK: (r.M - r.K) / r.K, gapCK: errC === null ? null : (r.C! - r.K) / r.K,
-      sgnM: sgn(r.M - r.K), sgnC: fin(r.C) ? sgn(r.C - r.K) : null, sgnA: sgn(r.A - r.K),
+      sgnM: sgn(r.M - r.K), sgnC: fin(r.C) ? sgn(r.C - r.K) : null, sgnA: sgn(A - r.K),
       updates: 1,
     });
   }

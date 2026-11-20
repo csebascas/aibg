@@ -73,7 +73,9 @@ export async function runPipeline(csvText: string, index: MatchIndex, opts: Pipe
   for (const m of selection.matched) {
     const k = kByLine.get(m.row.line); if (!k) continue;
     inputByLine.set(m.row.line, { matchKey: m.row.matchKey, tier: m.row.tier, estimateTs: k.T, reportTs: m.event.reportTs ?? null,
-      M: m.row.M, C: m.row.C, K: k.K, sigmaK: k.sigmaK, A: m.row.A, vol: k.volumeTag });
+      M: m.row.M, C: m.row.C, K: k.K, sigmaK: k.sigmaK, A: m.row.A, vol: k.volumeTag,
+      eventTicker: m.event.eventTicker, volume: k.volume, flags: k.flags,
+      snapshotQuality: k.snapshot.flags.includes("LOW_QUALITY") ? "low" : "ok" });
   }
   const inputs = [...inputByLine.values()];
   const tests = runMkTests(inputs);

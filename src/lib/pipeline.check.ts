@@ -61,6 +61,8 @@ ok(r.ks.length === 3 && r.inputs.length === 3, "failed load has no K or input");
 ok(r.rows[4].reason.includes("store file missing") && !r.rows[4].k, "k_failed reason kept");
 const bbb = r.rows.find((x) => x.key.startsWith("BBB"))!;
 ok(Math.abs(bbb.k!.K! - 98) < 0.5 && bbb.input!.vol === "LOW_VOL", "K recovered, low volume tag mapped to MkInput.vol");
+ok(bbb.input!.eventTicker === "KXBBB-Sales" && bbb.input!.volume === 25 && bbb.input!.snapshotQuality === "ok",
+  "selected event, as-of volume, and quality mapped to MkInput");
 const eee = r.rows.find((x) => x.key.startsWith("EEE"))!;
 ok(eee.input!.A === null, "unreported keeps A null");
 ok(r.inputs.find((i) => i.tier === "T2")!.matchKey.startsWith("BBB"), "tier carried");
@@ -76,13 +78,25 @@ let revisionCalls = 0;
 const revisions = [
   hdr,
   line("AAA|Sales|2026|Q3", 100, 99, "103"),
-  "AAA|Sales|2026|Q3,2026-09-30,END_OF_QUARTER,2026-10-21 14:00,101,99,103,USD,T1",
+  "AAA|Sales|2026|Q3,2026-09-30,END_OF_QUARTER,2026-10-21 14:00,101,75,103,USD,T1",
 ].join("\n");
 const revisionResult = await runPipeline(revisions, index, {
-  loadTicks: async (event) => { revisionCalls++; return ladder(mu[event.eventTicker], 5, vols[event.eventTicker]); },
+  thresholds: { staleHours: 3 },
+  loadTicks: async (event) => {
+    revisionCalls++;
+    return ladder(mu[event.eventTicker], 5, vols[event.eventTicker]).map((strike) => ({
+      ...strike, ticks: [...strike.ticks, { ...strike.ticks[0], t: T + 12 * 3600, vol: 50 }],
+    }));
+  },
 });
 ok(revisionResult.counts.scored === 2, "two separately timestamped revisions are both scored");
 ok(revisionCalls === 1, "one ladder read is shared by all revisions of an event");
+const [firstRevision, secondRevision] = revisionResult.inputs;
+ok(firstRevision.volume === 500 && secondRevision.volume === 750, "each revision gets volume as of its own estimate time");
+ok(firstRevision.snapshotQuality === "ok" && !firstRevision.flags?.includes("LOW_QUALITY")
+  && secondRevision.snapshotQuality === "low" && secondRevision.flags?.includes("LOW_QUALITY") === true,
+  "snapshot quality and flags reflect the prices used for each revision");
+ok(secondRevision.flags?.includes("SANITY_C") === true, "sanity flags are retained alongside snapshot flags");
 
 // header-only problem: every line rejected, nothing thrown
 const bad = await runPipeline("a,b\n1,2\n3,4", index, { loadTicks });
