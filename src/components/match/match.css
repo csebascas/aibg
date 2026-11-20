@@ -1,5 +1,5 @@
 /* "Match & test" tab. Tokens come from src/styles.css; nothing here relies on colour alone. */
-.mt { display: grid; gap: 16px; }
+.mt { display: grid; grid-template-columns: minmax(0, 1fr); gap: 16px; }
 .mt h3 { margin: 0 0 4px; font-size: 16px; }
 .mt h4 { margin: 14px 0 6px; font-size: 13.5px; }
 .mt p { margin: 0 0 8px; color: var(--ink-2); }
@@ -183,3 +183,41 @@
 .mt-how ul { margin: 4px 0 0; padding-left: 18px; font-size: 12.5px; }
 .mt-how ul li { margin: 0 0 2px; }
 .mt-pdf { margin-top: 10px; }
+
+.mt-strategy { margin: 12px 0; min-width: 0; }
+.mt-strategy > h4 { margin: 0 0 10px; font-size: 16px; }
+.mt-strategy-controls { gap: 8px 20px; }
+.mt-strategy-controls label { display: inline-flex; align-items: center; gap: 8px; font-size: 13px; color: var(--ink-2); }
+.mt-strategy-grid { display: grid; grid-template-columns: repeat(3, minmax(0, 1fr)); gap: 8px; margin: 8px 0; }
+.mt-strategy-tile { min-width: 0; padding: 10px 12px; border: 1px solid var(--border); border-radius: 8px; background: var(--surface-2); }
+.mt-strategy-totals .mt-strategy-tile { display: grid; align-content: start; gap: 3px; }
+.mt-strategy-totals dt { font-size: 12px; color: var(--ink-2); }
+.mt-strategy-totals dd { margin: 0; font-size: clamp(18px, 2vw, 23px); font-weight: 700; font-variant-numeric: tabular-nums; overflow-wrap: anywhere; }
+.mt-strategy-totals dd small { display: block; margin-top: 3px; font-weight: 400; }
+.mt-strategy-totals small, .mt-strategy-table small { font-size: 11.5px; color: var(--muted); }
+.mt-strategy-subtitle { margin: 16px 0 5px; font-size: 14px; }
+.mt-strategy-headline b, .mt-strategy-deltas b { color: var(--ink); font-variant-numeric: tabular-nums; }
+.mt-strategy-headline b, .mt-strategy-deltas b { margin-left: 4px; }
+.mt-strategy-period h5 { margin: 0 0 1px; font-size: 13.5px; }
+.mt-strategy-plot { position: relative; height: 16px; margin: 8px 6px; border-radius: 4px; background: var(--grid); }
+.mt-strategy-plot b { display: block; height: 100%; border-radius: inherit; background: var(--client); }
+.mt-strategy-plot i { position: absolute; transform: translateX(-50%); }
+.mt-strategy-consensus { top: 1px; width: 3px; height: 14px; border-radius: 2px; background: var(--ink); }
+.mt-strategy-kalshi { top: 4px; width: 8px; height: 8px; border: 1px solid var(--ink); border-radius: 50%; background: var(--kalshi); }
+.mt-strategy-legend { font-size: 11.5px; }
+.mt-strategy-legend-bar { width: 12px; height: 8px; border-radius: 2px; background: var(--client); }
+.mt-strategy-legend .mt-strategy-consensus { height: 10px; }
+.mt-strategy-ape { width: 100%; border-collapse: collapse; font-size: 12px; font-variant-numeric: tabular-nums; }
+.mt-strategy-ape th, .mt-strategy-ape td { padding: 3px 0 3px 5px; text-align: right; }
+.mt-strategy-ape th:first-child { padding-left: 0; text-align: left; }
+.mt-strategy-ape thead, .mt-strategy-ape tbody + tbody { border-top: 1px solid var(--border); }
+.mt-strategy-ape th { font-weight: 500; }
+.mt-strategy-ape thead th, .mt-strategy-ape [scope="rowgroup"] { font-weight: 600; color: var(--ink-2); }
+.mt .mt-strategy-deltas { display: grid; gap: 2px; margin: 6px 0 0; }
+.mt-strategy-table { min-width: 740px; }
+.mt-strategy-table td.num { white-space: nowrap; }
+.mt-strategy-table small { display: block; }
+.mt-strategy-sr { position: absolute; width: 1px; height: 1px; padding: 0; margin: -1px; overflow: hidden; clip-path: inset(50%); white-space: nowrap; }
+.mt-strategy details .mt-scroll { margin-top: 8px; }
+.mt .mt-strategy-empty { margin: 0; padding: 12px; border: 1px solid var(--border); border-radius: 8px; background: var(--surface-2); }
+@media (max-width: 680px) { .mt-strategy-grid { grid-template-columns: minmax(0, 1fr); } }

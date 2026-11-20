@@ -4,6 +4,7 @@ import type { PipelineResult } from "../../lib/pipeline";
 import { niceTicks, useWidth } from "../ContractChart";
 import { asOfFor } from "../../lib/prices";
 import { pTxt, pctTxt } from "./shared";
+import { StrategyPortfolio } from "./StrategyPortfolio";
 
 export type Split = "all" | "T1" | "T2" | "high";
 const SPLITS: { id: Split; label: string }[] = [{ id: "all", label: "All" }, { id: "T1", label: "T1" }, { id: "T2", label: "T2" }, { id: "high", label: "High-volume only" }];
@@ -85,6 +86,7 @@ export function Results({ res, split, onSplit, onTrace, onDrill, traceKey, metho
       {g && n > 0 && <OverallAnswer rows={rows} g={g} />}
 
       <LeadTimeTable groups={leadTime} />
+      <StrategyPortfolio inputs={inputs} keyDisplay={disp} />
 
       {g && n > 0 && (
         <ErrorDifferenceModel s={g.m} allRows={baseRows} excludedKeys={excludedKeys} disp={disp} onToggle={onToggleExcluded} />
