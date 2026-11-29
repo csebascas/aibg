@@ -7,12 +7,13 @@ import { asOfFor } from "./prices";
 import { type AuditLog, DEFAULT_THRESHOLDS, type Thresholds } from "./audit";
 import type { MsRow } from "./ingest";
 import { type IndexRow, type MatchIndex, groupByKey } from "./matchIndex";
-import { AUTO_MARGIN, AUTO_SCORE, REVIEW_SCORE, metricSimilarity } from "./similar";
+import { AUTO_MARGIN, AUTO_SCORE, FIT_SCORE, REVIEW_SCORE, fitsLadder, metricSimilarity, unitClash } from "./similar";
 
-export interface Matched { row: MsRow; event: IndexRow; /** Days from the metric period end to the company report, falling back to settlement when necessary. */ daysAfterPeriodEnd: number | null; via: "exact_key" | "auto_exact_key" | "auto_similar_key" }
+export interface Matched { row: MsRow; event: IndexRow; /** Days from the metric period end to the company report, falling back to settlement when necessary. */ daysAfterPeriodEnd: number | null; via: "exact_key" | "auto_series_key" | "auto_exact_key" | "auto_similar_key" | "auto_fit_key" }
 export interface Blocked { row: MsRow; rule: string; reason: string }
 /** similarity: events were found by similar wording (best first), not an exact phrase; scores line up with events. */
-export interface ReviewCandidate { row: MsRow; events: IndexRow[]; similarity?: number[] }
+/** why: short reasons per event ("same quarter", "wording 67%", "size fits ladder", "next quarter"). */
+export interface ReviewCandidate { row: MsRow; events: IndexRow[]; similarity?: number[]; why?: string[][] }
 export interface Selection { matched: Matched[]; noContract: MsRow[]; pendingReview: MsRow[]; reviewCandidates: ReviewCandidate[]; blocked: Blocked[] }
 
 /** How far (in units of the ladder's own span, at least 25% of its top strike) M or C may sit outside the strikes. */
@@ -74,6 +75,11 @@ export function selectContracts(rows: MsRow[], index: MatchIndex, audit: AuditLo
         { estimate_as_of: asOfFor(row), market_close_ts: ev.closeTs }, { hours_before_close: Math.round((ev.closeTs - asOfFor(row)) / 3600), close_buffer_hours: closeBufferHours }, ev.eventTicker);
       return;
     }
+    if (unitClash(row.unitKind, ev.kalshiRulesText ?? "", ev.kalshiMetricPhrase ?? "", ev.strikes)) {
+      block(row, "unit_kind", row.unitKind === "percent" ? "M Science reports a percentage but this Kalshi ladder is a count or amount; probably the level vs growth version of the metric." : "M Science reports a count or amount but this Kalshi ladder is in percent; probably the growth vs level version of the metric.",
+        { unit_kind: row.unitKind }, { kalshi_percent: row.unitKind !== "percent" }, ev.eventTicker);
+      return;
+    }
     if (!bracketsLadder(ev.strikes, row.M, row.C)) {
       const hi = Math.max(...ev.strikes, 0);
       block(row, "unit_bracket", "Neither M nor C is anywhere near the strike range; probably a units bug.",
@@ -82,7 +88,47 @@ export function selectContracts(rows: MsRow[], index: MatchIndex, audit: AuditLo
     }
     out.matched.push({ row, event: ev, daysAfterPeriodEnd: days === null ? null : Math.round(days), via: rule });
     audit.log({ stage: "select", matchKey: row.matchKey, eventTicker: ev.eventTicker, action: "ACCEPTED", rule, inputs: { period_end_date: row.periodEnd },
-      result: { days_after_period_end: days === null ? null : Math.round(days), n_strikes: ev.strikes.length, ...extra }, reason: rule === "auto_similar_key" ? "Similar wording, clearly the best candidate for this ticker and quarter; fiscal window and unit bracket passed." : days === null ? "Exact Kalshi match on an active event; settlement timing will be checked when it resolves." : rule === "auto_exact_key" ? "Unique exact Kalshi phrase match passed safety checks." : "Exact key match on an APPROVED event; fiscal window and unit bracket passed." });
+      result: { days_after_period_end: days === null ? null : Math.round(days), n_strikes: ev.strikes.length, ...extra }, reason: rule === "auto_series_key" ? "Another quarter of this Kalshi series was approved by a person for the same M Science metric; fiscal window and unit bracket passed." : rule === "auto_fit_key" ? "Only same-quarter Kalshi ladder whose strikes bracket the number, with overlapping wording; fiscal window and unit bracket passed." : rule === "auto_similar_key" ? "Similar wording, clearly the best candidate for this ticker and quarter; fiscal window and unit bracket passed." : days === null ? "Exact Kalshi match on an active event; settlement timing will be checked when it resolves." : rule === "auto_exact_key" ? "Unique exact Kalshi phrase match passed safety checks." : "Exact key match on an APPROVED event; fiscal window and unit bracket passed." });
+  };
+
+  // Series memory: once a person approves a Kalshi series (or phrase) for an M Science metric, the same
+  // series' other quarters belong to that metric too. Keyed by ticker + metric, never across companies.
+  // Series = event-code prefix + the metric code after the date (KXLOW-26AUGCOMP -> KXLOW|COMP). The prefix alone is not
+  // enough: 36 Kalshi prefixes carry several metrics (Lowe's comps and customer transactions are both KXLOW).
+  const seriesOf = (e: IndexRow) => {
+    const [prefix, second = ""] = e.eventTicker.split("-");
+    const code = /^\d{2}[A-Z]{3}/.test(second) ? second.replace(/^\d{2}[A-Z]{3}/, "") : "";
+    return code ? `${prefix}|${code}` : prefix;
+  };
+  const tm = (ticker: string, metric: string) => `${aliasTicker(ticker)}|${phrase(metric)}`;
+  const known = new Map<string, { series: Set<string>; phrases: Set<string> }>();
+  for (const e of index.rows) {
+    if (e.labelStatus !== "APPROVED" || !e.matchKey) continue;
+    const metric = e.matchKey.split("|")[1];
+    if (!metric) continue;
+    const k = known.get(tm(e.ticker, metric)) ?? { series: new Set<string>(), phrases: new Set<string>() };
+    k.series.add(seriesOf(e));
+    if (e.kalshiMetricPhrase) k.phrases.add(phrase(e.kalshiMetricPhrase));
+    known.set(tm(e.ticker, metric), k);
+  }
+  // A series approved for two different metrics of one company is ambiguous: it carries nothing.
+  const seriesMetrics = new Map<string, Set<string>>();
+  for (const [key, k] of known) for (const sr of k.series) seriesMetrics.set(`${key.split("|")[0]}|${sr}`, new Set([...(seriesMetrics.get(`${key.split("|")[0]}|${sr}`) ?? []), key]));
+
+  // Sibling metrics: every M Science metric of the same ticker and quarter. An automatic link must be the best of
+  // them for that Kalshi event (a company total beats one brand's figure for a total ladder), never just "good enough".
+  const siblings = new Map<string, Set<string>>();
+  for (const r of rows) {
+    const k = `${aliasTicker(r.parts.ticker)}|${r.parts.fiscalYear}|${r.parts.fiscalQuarter}`;
+    siblings.set(k, new Set([...(siblings.get(k) ?? []), r.parts.metric]));
+  }
+  const beatenBySibling = (row: MsRow, e: IndexRow, score: number) => {
+    for (const m of siblings.get(`${aliasTicker(row.parts.ticker)}|${row.parts.fiscalYear}|${row.parts.fiscalQuarter}`) ?? []) {
+      if (phrase(m) === phrase(row.parts.metric)) continue;
+      const o = metricSimilarity(m, e.kalshiMetricPhrase ?? "");
+      if (!o.conflict && o.score >= score) return m;
+    }
+    return null;
   };
 
   for (const row of rows) {
@@ -106,6 +152,12 @@ export function selectContracts(rows: MsRow[], index: MatchIndex, audit: AuditLo
         // Kalshi event/series codes are not a reliable company identity (a
         // Tesla-deliveries event can carry a legacy KXAMZN code). The index's
         // public title/rules-derived ticker is the identity used here.
+        const mem = known.get(tm(row.parts.ticker, row.parts.metric));
+        if (mem) {
+          const same = index.rows.filter((e) => e.labelStatus === "UNLABELED" && aliasTicker(e.ticker) === aliasTicker(row.parts.ticker) && e.fiscalYear === row.parts.fiscalYear && e.fiscalQuarter === row.parts.fiscalQuarter
+            && ((mem.series.has(seriesOf(e)) && (seriesMetrics.get(`${aliasTicker(e.ticker)}|${seriesOf(e)}`)?.size ?? 0) === 1) || (e.kalshiMetricPhrase !== null && mem.phrases.has(phrase(e.kalshiMetricPhrase)))));
+          if (same.length === 1) { accept(row, same[0]!, "auto_series_key", { series: seriesOf(same[0]!) }); continue; }
+        }
         const events = index.rows.filter((e) => e.labelStatus === "UNLABELED" && aliasTicker(e.ticker) === aliasTicker(row.parts.ticker) && e.fiscalYear === row.parts.fiscalYear && e.fiscalQuarter === row.parts.fiscalQuarter && e.kalshiMetricPhrase !== null && phrase(e.kalshiMetricPhrase) === phrase(row.parts.metric));
         if (events.length === 1) {
           accept(row, events[0]!, "auto_exact_key");
@@ -116,24 +168,44 @@ export function selectContracts(rows: MsRow[], index: MatchIndex, audit: AuditLo
           out.reviewCandidates.push({ row, events });
           audit.log({ stage: "select", matchKey: row.matchKey, eventTicker: events[0]!.eventTicker, action: "FLAGGED", rule: "auto_metric_review", inputs: {}, result: { candidates: events.map((e) => e.eventTicker) }, reason: "An unlabelled Kalshi event has the same ticker, fiscal quarter, and metric phrase; review its rules before approving." });
         } else {
-          // No exact phrase: rank this ticker + quarter's unlabelled events by wording. A clear winner without a
-          // meaning-changing word difference matches (still behind the fiscal window and unit bracket); a plausible
-          // one goes to review, best first; anything weaker is no contract.
-          const pool = index.rows.filter((e) => e.labelStatus === "UNLABELED" && aliasTicker(e.ticker) === aliasTicker(row.parts.ticker) && e.fiscalYear === row.parts.fiscalYear && e.fiscalQuarter === row.parts.fiscalQuarter && e.kalshiMetricPhrase !== null);
-          const ranked = pool.map((e) => ({ e, ...metricSimilarity(row.parts.metric, e.kalshiMetricPhrase!) })).sort((a, b) => b.score - a.score);
+          // No exact phrase. Candidates: this ticker's unlabelled events in the same fiscal quarter, plus the
+          // quarter either side when that event closes after the estimate (fiscal vs calendar labels differ by
+          // company). Evidence: wording (with KPI shorthand spelled out) and whether consensus, else the
+          // estimate, sits inside the ladder's strikes. Only same-quarter events can link automatically.
+          // Quarter index for the neighbour rule; a full year (quarter 0) has no neighbours, only itself.
+          const qi = (fy: number | null, fq: number | null) => (fy === null || fq === null ? null : fq === 0 ? fy * 4 + 1000 : fy * 4 + fq);
+          const rowQ = qi(row.parts.fiscalYear, row.parts.fiscalQuarter)!;
+          const T = asOfFor(row);
+          const pool = index.rows.filter((e) => e.labelStatus === "UNLABELED" && aliasTicker(e.ticker) === aliasTicker(row.parts.ticker) && e.kalshiMetricPhrase !== null && qi(e.fiscalYear, e.fiscalQuarter) !== null)
+            .map((e) => {
+              const dq = qi(e.fiscalYear, e.fiscalQuarter)! - rowQ;
+              const near = row.parts.fiscalQuarter !== 0 && e.fiscalQuarter !== 0 && Math.abs(dq) === 1 && e.closeTs !== null && e.closeTs > T && e.closeTs - T < 150 * 86400;
+              const sim = metricSimilarity(row.parts.metric, e.kalshiMetricPhrase!), clash = unitClash(row.unitKind, e.kalshiRulesText ?? "", e.kalshiMetricPhrase ?? "", e.strikes);
+              return { e, same: dq === 0, near, score: sim.score, conflict: sim.conflict || clash, clash, fits: fitsLadder(e.strikes, row.C ?? row.M) };
+            })
+            .filter((x) => x.same || x.near)
+            .sort((a, b) => Number(b.same) - Number(a.same) || b.score - a.score || Number(b.fits) - Number(a.fits));
+          const ranked = pool.filter((x) => x.same).sort((a, b) => b.score - a.score);
           const best = ranked[0], second = ranked[1];
-          if (best && best.score >= AUTO_SCORE && !best.conflict && (!second || second.score <= best.score - AUTO_MARGIN)) {
+          if (best && best.score >= AUTO_SCORE && !best.conflict && (!second || second.score <= best.score - AUTO_MARGIN) && !beatenBySibling(row, best.e, best.score)) {
             accept(row, best.e, "auto_similar_key", { similarity: Math.round(best.score * 100) / 100 });
             continue;
           }
-          const maybe = ranked.filter((x) => x.score >= REVIEW_SCORE);
+          // Size evidence: exactly one same-quarter ladder the number fits, with real wording overlap and no conflict.
+          const fitting = ranked.filter((x) => x.fits);
+          if (fitting.length === 1 && fitting[0].score >= FIT_SCORE && !fitting[0].conflict && !beatenBySibling(row, fitting[0].e, fitting[0].score)) {
+            accept(row, fitting[0].e, "auto_fit_key", { similarity: Math.round(fitting[0].score * 100) / 100, fits_ladder: true });
+            continue;
+          }
+          const maybe = pool.filter((x) => !x.conflict ? x.score >= REVIEW_SCORE || (x.fits && x.score > 0) : x.score >= REVIEW_SCORE);
           if (maybe.length) {
+            const why = maybe.map((x) => { const sib = beatenBySibling(row, x.e, x.score); return [x.same ? (row.parts.fiscalQuarter === 0 ? "same fiscal year" : "same quarter") : "next/previous quarter", `wording ${Math.round(x.score * 100)}%`, ...(x.fits ? ["size fits ladder"] : []), ...(x.clash ? ["% vs level"] : x.conflict ? ["meaning differs"] : []), ...(sib ? [`"${sib}" fits better`] : [])]; });
             out.pendingReview.push(row);
-            out.reviewCandidates.push({ row, events: maybe.map((x) => x.e), similarity: maybe.map((x) => Math.round(x.score * 100) / 100) });
-            audit.log({ stage: "select", matchKey: row.matchKey, eventTicker: maybe[0]!.e.eventTicker, action: "FLAGGED", rule: "similar_metric_review", inputs: {}, result: { candidates: maybe.map((x) => x.e.eventTicker), similarity: maybe.map((x) => Math.round(x.score * 100) / 100), meaning_conflict: maybe[0]!.conflict }, reason: "A same-ticker, same-quarter Kalshi event has similar wording; review its rules before approving." });
+            out.reviewCandidates.push({ row, events: maybe.map((x) => x.e), similarity: maybe.map((x) => Math.round(x.score * 100) / 100), why });
+            audit.log({ stage: "select", matchKey: row.matchKey, eventTicker: maybe[0]!.e.eventTicker, action: "FLAGGED", rule: "similar_metric_review", inputs: {}, result: { candidates: maybe.map((x) => x.e.eventTicker), similarity: maybe.map((x) => Math.round(x.score * 100) / 100), fits_ladder: maybe.map((x) => x.fits), same_quarter: maybe.map((x) => x.same), meaning_conflict: maybe[0]!.conflict }, reason: "A Kalshi event for this ticker in this or a neighbouring quarter is a plausible match; review its rules before approving." });
           } else {
             out.noContract.push(row);
-            audit.log({ stage: "select", matchKey: row.matchKey, action: "REJECTED", rule: "no_contract", inputs: {}, result: { candidates: cands.length }, reason: cands.length ? "Only UNLABELED or REJECTED events carry this key." : "No Kalshi event in the index has this key (normal: many KPIs have no market)." });
+            audit.log({ stage: "select", matchKey: row.matchKey, action: "REJECTED", rule: "no_contract", inputs: {}, result: { candidates: cands.length, same_quarter_events: ranked.length }, reason: cands.length ? "Only UNLABELED or REJECTED events carry this key." : ranked.length ? "Kalshi has events for this ticker and quarter, but none is close in wording or size." : "No Kalshi event in the index has this key (normal: many KPIs have no market)." });
           }
         }
       }

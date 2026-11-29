@@ -100,7 +100,7 @@ const dateOnlyNear = { ...row("LATE", "Orders", "2026-09-30", 85), line: 5, esti
 ok(selectContracts([dateOnlyNear], idxC, new AuditLog("t")).matched.length === 1, "date-only source rows use the prior close and are not rejected by an invented 48-hour buffer");
 const rowsS = [
   row("AAL", "Passenger Load Factor", "2026-09-30", 83),   // filler word only -> auto
-  row("CMG", "Comparable restaurant sales", "2026-09-30", 83), // Kalshi adds "increase": 0.75 -> review
+  row("CMG", "Comparable restaurant sales", "2026-09-30", 83), // Kalshi adds "increase" = growth; comps are growth -> same concept, auto
   row("DPZ", "Same store sales", "2026-09-30", 83),         // many words missing, geography conflict -> not auto
   row("WEN", "Same restaurant sales", "2026-09-30", 83),    // Kalshi adds "us" + "growth": conflict -> review at most
   row("TWO", "Customers Active", "2026-09-30", 83),         // two equally good candidates -> no clear winner
@@ -109,18 +109,86 @@ const rowsS = [
 const aS = new AuditLog("t");
 const rS = selectContracts(rowsS.map((x, i) => ({ ...x, line: i + 2 })), idxS, aS);
 const viaOf = (t: string) => rS.matched.find((m) => m.row.parts.ticker === t)?.via;
-ok(viaOf("AAL") === "auto_similar_key" && rS.matched.length === 1, "filler words ignored -> clear similar match, nothing else auto-matched");
+ok(viaOf("AAL") === "auto_similar_key" && viaOf("CMG") === "auto_similar_key" && rS.matched.length === 2, "filler words and comp/increase wording ignored -> clear matches, nothing else auto-matched");
 ok(aS.forKey("AAL|Passenger Load Factor|2026|Q3")[0]?.rule === "ACCEPTED:auto_similar_key".split(":")[1] && aS.forKey("AAL|Passenger Load Factor|2026|Q3")[0]?.action === "ACCEPTED", "similar match is audited with its own rule");
-ok(rS.reviewCandidates.some((c) => c.row.parts.ticker === "CMG" && c.events[0]?.eventTicker === "S-CMG1" && (c.similarity?.[0] ?? 0) >= 0.5), "plausible wording goes to review, best first");
+ok(rS.matched.some((m) => m.row.parts.ticker === "CMG" && m.event.eventTicker === "S-CMG1"), "comparable restaurant sales = comparable restaurant sales increase");
 ok(!rS.matched.some((m) => m.row.parts.ticker === "DPZ" || m.row.parts.ticker === "WEN"), "growth / geography differences never auto-match");
 ok(!rS.matched.some((m) => m.row.parts.ticker === "TWO"), "no clear winner between near-identical events -> not auto");
 ok(rS.noContract.some((x) => x.parts.metric === "Revenue"), "unrelated metric stays no contract");
 // Two different metrics may not both claim one Kalshi event by wording.
 const idxD = parseMatchIndex({ version: "v", builtAt: "x", rows: [sim("D-1", "DUP", "revenue")] });
 const rD = selectContracts([row("DUP", "Revenue", "2026-09-30", 83), row("DUP", "Total Revenue Reported", "2026-09-30", 83)].map((x, i) => ({ ...x, line: i + 2 })), idxD, new AuditLog("t"));
-ok(rD.matched.length === 0 && rD.blocked.length === 2 && rD.blocked.every((b) => b.rule === "one_to_one"), "two metrics on one event by wording -> both blocked");
+ok(rD.matched.length === 1 && rD.matched[0].row.parts.metric === "Revenue" && rD.matched[0].via === "auto_exact_key" && rD.reviewCandidates.length === 1 && rD.reviewCandidates[0].why![0].includes('"Revenue" fits better'), "exact wording wins the event; the other metric goes to a person, told which sibling fits better");
 
 ok(bracketsLadder([80, 90], 85, null) && bracketsLadder([80, 90], 96, null) && !bracketsLadder([80, 90], 85_000, 84_000) && bracketsLadder([80, 90], 8500, 85), "bracket: loose margin, either M or C");
 let threw = false; try { parseMatchIndex({ version: "v", rows: [{ eventTicker: "x", marketTickers: [], strikes: [], r2Paths: [], labelStatus: "NOPE", strikeType: "ABOVE" }] }); } catch { threw = true; }
 ok(threw, "bad index shape rejected");
+
+// ── smarter matching (2026-11-27): KPI shorthand, ladder-size evidence, neighbouring quarters ──
+import { FIT_SCORE, fitsLadder, metricSimilarity } from "./similar";
+ok(metricSimilarity("Paid Subs", "Paid Subscribers").score === 1, "subs = subscribers");
+ok(metricSimilarity("Vehicle Deliveries", "vehicle delivery").score === 1, "deliveries = delivery");
+ok(metricSimilarity("GMV", "Gross Merchandise Volume").score === 1 && metricSimilarity("GMV", "GMS").score < FIT_SCORE, "GMV spelled out; GMV vs GMS only ever goes to review");
+ok(fitsLadder([10, 20], 15) && fitsLadder([10, 20], 22) && !fitsLadder([10, 20], 40) && !fitsLadder([10, 20], null), "ladder fit with 15% slack");
+const un = (id: string, ticker: string, phrase: string, strikes: number[], fq = 3, close: string | null = null): IndexRow =>
+  ({ ...ev(id, ticker, "x", "2026-10-20", strikes, "UNLABELED"), matchKey: null, metric: null, kalshiMetricPhrase: phrase, fiscalQuarter: fq, closeTs: close ? day(close) : null });
+const smart = parseMatchIndex({ version: "v", builtAt: "x", rows: [
+  un("F-SUBS", "FIT", "Paid Subscribers", [10, 20]), un("F-REV", "FIT", "Paid Subscriber Revenue", [1000, 2000]),
+  un("N-SUBS", "NEXT", "Paid Subscribers", [10, 20], 4, "2026-11-15"),
+  un("C-SUBS", "CONF", "Paid Subscribers", [10, 20]),
+] });
+const s1 = new AuditLog("t");
+const sm = selectContracts([
+  { ...row("FIT", "Paid Subscribers Count", "2026-09-30", 15, 15), line: 201 },   // 67% wording, only ladder the size fits
+  { ...row("NEXT", "Paid Subscribers", "2026-09-30", 15), line: 202 },            // Kalshi labels it the next quarter
+  { ...row("CONF", "US Paid Subscribers", "2026-09-30", 15), line: 203 },         // fits but "US" changes meaning
+], smart, s1);
+ok(sm.matched.some((m) => m.event.eventTicker === "F-SUBS" && m.via === "auto_fit_key"), "unique ladder fit + wording links automatically");
+ok(!sm.matched.some((m) => m.event.eventTicker === "N-SUBS") && sm.reviewCandidates.some((c) => c.events[0].eventTicker === "N-SUBS" && c.why![0][0] === "next/previous quarter"), "neighbouring quarter goes to review, never auto");
+ok(!sm.matched.some((m) => m.event.eventTicker === "C-SUBS") && sm.reviewCandidates.some((c) => c.events[0].eventTicker === "C-SUBS" && c.why![0].includes("meaning differs")), "meaning conflict never auto-links");
+
+// ── series memory and ladder scale ──
+import { strikeScaleOf } from "./matchIndex";
+ok(strikeScaleOf("If Spotify has more than 236 million subscribers in 2024 Q1", [236, 239]) === 1e6, "\"236 million\" scales the ladder");
+ok(strikeScaleOf("If Tesla delivers more than 400,000 vehicles", [400000]) === 1, "base-unit ladder untouched");
+ok(strikeScaleOf("If Coinbase reports above 200 trading volume", [200]) === 1, "no unit word, no guess");
+const apr = (id: string, q: number) => ({ ...ev(id, "SER", "Total Orders", "2026-10-20", [80, 90]), fiscalQuarter: q, matchKey: `SER|Total Orders|2026|Q${q}`, kalshiMetricPhrase: "orders" });
+const later = { ...un("KXSER-26Q3", "SER", "total orders placed", [80, 90]) };
+const memIdx = parseMatchIndex({ version: "v", builtAt: "x", rows: [{ ...apr("KXSER-26Q2", 2) }, later] });
+const ms = selectContracts([{ ...row("SER", "Total Orders", "2026-09-30", 85), line: 301 }], memIdx, new AuditLog("t"));
+ok(ms.matched.length === 1 && ms.matched[0].via === "auto_series_key" && ms.matched[0].event.eventTicker === "KXSER-26Q3", "a person's approval carries to the same series' next quarter");
+const otherMetric = selectContracts([{ ...row("SER", "Average Order Value", "2026-09-30", 85), line: 302 }], memIdx, new AuditLog("t"));
+ok(!otherMetric.matched.some((m) => m.via === "auto_series_key"), "series memory never carries to a different metric");
+
+// ── unit kind and siblings (2026-11-27) ──
+const pctIdx = parseMatchIndex({ version: "v", builtAt: "x", rows: [
+  { ...ev("KR-1", "KRX", "Demo Sales Level", "2026-10-20", [0, 0.5, 1]), kalshiRulesText: "If Acme reports Above 0.0% identical sales growth (excl. fuel) in Q3 2026" },
+  { ...un("MT-1", "MTX", "total payers", [14_000_000, 15_000_000]) },
+] });
+const kr = selectContracts([{ ...row("KRX", "Demo Sales Level", "2026-09-30", 0.6), unitKind: "currency" as const, line: 401 }], pctIdx, new AuditLog("t"));
+ok(kr.blocked[0]?.rule === "unit_kind", "a dollar level never scores against a % ladder, even if a person approved it");
+const mt = selectContracts([
+  { ...row("MTX", "Brand A Payers", "2026-09-30", 9_000_000, 9_000_000), unitKind: "count" as const, line: 402 },
+  { ...row("MTX", "Total Payers", "2026-09-30", 14_500_000, 14_500_000), unitKind: "count" as const, line: 403 },
+], pctIdx, new AuditLog("t"));
+ok(mt.matched.length === 1 && mt.matched[0].row.parts.metric === "Total Payers", "the total, not a brand segment, takes the total ladder");
+ok(!mt.matched.some((m) => m.row.parts.metric === "Brand A Payers"), "segment never auto-links to the total");
+// A company whose comps and customer transactions share the KXLOW prefix; approving comps must not claim transactions.
+const lowIdx = parseMatchIndex({ version: "v", builtAt: "x", rows: [
+  { ...ev("KXLOWX-26AUGCOMP", "LOWX", "Demo Comps", "2026-10-20", [-1, 0, 1]), fiscalQuarter: 2, matchKey: "LOWX|Demo Comps|2026|Q2", kalshiMetricPhrase: "comparable sales growth" },
+  { ...un("KXLOWX-26MAYTRAN", "LOWX", "customer transactions", [192e6, 195e6]) },
+] });
+const lowSel = selectContracts([{ ...row("LOWX", "Demo Comps", "2026-09-30", 1), line: 501 }], lowIdx, new AuditLog("t"));
+ok(!lowSel.matched.some((m) => m.event.eventTicker === "KXLOWX-26MAYTRAN"), "series memory uses prefix + metric code, so comps never claim customer transactions");
+{ const sc = parseMatchIndex({ version: "v", builtAt: "x", rows: [
+    { ...ev("KXCBV-Q1-25", "CBV", "Vol", "2025-05-01", [360, 380]), kalshiRulesText: "If Coinbase has more than 360 billion total volume in 2025 Q1" },
+    { ...ev("KXCBV-26-Q4", "CBV", "Vol", "2026-02-01", [200, 220]), kalshiRulesText: "If Coinbase reports above 200 trading volume in Q4 2025" },
+  ] });
+  ok(sc.rows[1].strikes[0] === 200e9 && sc.rows[1].strikeScale === 1e9, "a ladder with no unit word borrows its series' scale"); }
+{ const mis = parseMatchIndex({ version: "v", builtAt: "x", rows: [
+    { ...ev("KXTSLA-26Q2", "TSLA", "Deliveries", null, [400000]), kalshiRulesText: "If Tesla Inc. reports above 400000 total deliveries in Q2 2026" },
+    { ...ev("KXAMZN-26HEAD", "AMZN", "Employees", null, [1.5e6]), kalshiRulesText: "If Amazon.com Inc. reports above 1500000 employees" },
+    { ...ev("KXAMZN-26DELIV", "AMZN", "Deliveries", null, [340000]), kalshiRulesText: "If Tesla Inc. reports above 340000.0 total deliveries in Q3 2026" },
+  ] });
+  ok(mis.rows[2].ticker === "TSLA" && mis.rows[1].ticker === "AMZN", "a Tesla event filed under Amazon's series goes to Tesla"); }
 console.log("select.check: all passed");

@@ -7,6 +7,7 @@ import type { KMethod } from "./Results";
 import { AtThatMoment } from "./AtThatMoment";
 import { compact, pctTxt, utc } from "./shared";
 import { PdfChart } from "./PdfChart";
+import { Rebuild } from "./Rebuild";
 
 type Moment = { row: PipelineRow; at: number; M: number; K: number; A: number; delta: number };
 
@@ -60,6 +61,7 @@ export function ContractQuarterDetail({ res, contractKey, method, onTrace }: { r
     <div className="mt-quarter-chart"><div className="mt-chart-title"><b>Distance from actual</b><span>Lower is closer</span></div><svg viewBox="0 0 570 180" role="img" aria-label="M Science and Kalshi percentage error at each publication time; lower values are closer to actual"><line x1="38" x2="528" y1={y(0)} y2={y(0)} className="mt-q-actual" /><text x="8" y={y(maxError) + 4}>{pctTxt(maxError)}</text><text x="15" y={y(0) + 4}>0%</text><path d={line("k")} className="mt-q-k" /><path d={line("m")} className="mt-q-m" />{moments.map((m, i) => <g key={m.row.row!.line} onClick={() => pick(m)} className="mt-q-point"><circle cx={x(i)} cy={y(errors[i].k)} r="4" className="mt-q-k-fill" /><rect x={x(i) - 4} y={y(errors[i].m) - 4} width="8" height="8" className="mt-q-m-fill" /><text x={x(i)} y="171" textAnchor="middle">{new Date(m.at * 1000).toLocaleDateString(undefined, { month: "short", day: "numeric" })}</text></g>)}</svg><div className="mt-quarter-legend"><span><i className="mt-q-m-fill" />M Science error</span><span><i className="mt-q-k-fill" />Kalshi error at publish</span><span><i className="mt-q-actual-swatch" />Actual = 0% error</span></div></div>
     <div className="mt-timeline-labels"><span>Published</span><span>M Science</span><span>Kalshi then</span><span>Actual</span><span>Result</span></div><div className="mt-timeline" role="list" aria-label="Estimate timeline">{moments.map((m) => <button key={m.row.row!.line} role="listitem" className={m.row.row!.line === activeLine ? "active" : ""} onClick={() => pick(m)}><time>{published(m)}</time><b>{compact(m.M)}</b><span><b>{compact(m.K)}</b></span><span><b>{compact(m.A)}</b></span><strong className={m.delta < 0 ? "win-m" : m.delta > 0 ? "win-k" : ""}>{m.delta < 0 ? `M Science closer · ${pctTxt(Math.abs(m.delta))}` : m.delta > 0 ? `Kalshi closer · ${pctTxt(m.delta)}` : "Same miss"}</strong></button>)}</div>
     <div className="mt-selected-moment"><span>Selected estimate</span><b>{published(active)}</b><span>M Science <b>{compact(active.M)}</b> · Kalshi then <b>{compact(active.K)}</b> · actual <b>{compact(active.A)}</b></span></div>
+    <Rebuild row={active.row} res={res} method={method} />
     <details className="mt-how mt-price-evidence"><summary><b>View every Kalshi &ldquo;above X?&rdquo; price used at this time</b></summary><AtThatMoment row={active.row} /></details>
     <PdfChart row={active.row} />
   </section>;

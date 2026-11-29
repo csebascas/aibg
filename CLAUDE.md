@@ -19,7 +19,7 @@ The team is not finance-heavy. Explain finance terms in plain words in UI copy a
    Do not upgrade a status without actually pulling data. Do not invent vendor URLs, prices or history dates; leave `url` empty if unknown.
 4. **Claude must never read client data.** Anything Claude reads is sent to Anthropic's API. Client files live outside the repo (e.g. `~/client-data/`), are loaded only through the browser upload on the Client correlation tab, and are blocked from Claude's tools by `.claude/settings.json`. Never paste real client rows into chat; never use browser automation on that tab. A CSP in `vite.config.ts` (`connect-src 'self'`) stops the page from sending anything off-machine, and `scripts/hooks/pre-commit` (enabled with `git config core.hooksPath scripts/hooks`) blocks data files and client column names from being committed. No Vercel/hosted deploys.
 5. Market-data APIs are public; scripts must not need secrets. If a vendor key is ever needed, read it from `.env` (git-ignored).
-6. The contract store (`public/data/contracts/`, public market data only) is shared through the team's Cloudflare R2 bucket with `scripts/sync_store.py` (R2 keys in `.env`). It only ever uploads `meta.json`, `raw.json` and `prices.parquet`; never widen that to other files.
+6. The contract store (`public/data/contracts/`, public market data only) is shared through the team's Cloudflare R2 bucket with `scripts/sync_store.py` (R2 keys in `.env`). It only ever uploads `meta.json`, `raw.json`, `prices.parquet` and, for Kalshi, `book.json` (Predexon order-book history; added 2026-11-28 with Oscar's OK to avoid ~day-long pulls per person; Predexon's terms are silent on team sharing, so the question is out to them). Never widen that to other files.
 
 ## Commands
 
@@ -35,9 +35,11 @@ python scripts/pull_samples.py     # 1-min prices + trades for a few markets -> 
 python scripts/fetch_priors.py     # Yes price 168/72/24/6h before each RESOLVED report -> public/data/priors.json
 python scripts/fetch_contracts.py --ticker HOOD   # every earnings contract of a company -> public/data/contracts/ (one prices.parquet each)
 python scripts/sync_store.py pull|push   # share the contract store via the team's R2 bucket
+python scripts/fetch_kalshi_books.py --event KXTSLA-26JULDELIV   # historical Kalshi order books from Predexon (PREDEXON_API_KEY in .env; --all-kpi, --rps 20 on the Dev plan)
 python scripts/make_demo_client_file.py   # FAKE client-style file -> ~/client-data/demo_client.csv (to try the tab)
 git config core.hooksPath scripts/hooks   # one-time: enables the pre-commit data guard
 npm run check:estimates   # self-check for lib/estimates.ts (synthetic numbers only)
+npm run match:report -- ~/client_data/<export>.csv   # names-only matching coverage report (no values read; terminal only)
 ```
 
 Run Python scripts from the repo root.

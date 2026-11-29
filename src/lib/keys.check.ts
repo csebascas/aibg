@@ -12,7 +12,7 @@ ok(back.ticker === "AAL" && back.fiscalYear === 2026 && back.fiscalQuarter === 3
 ok(buildKey(back) === buildKey({ ...parts, metric: parts.metric.toLowerCase() }), "parse -> build is stable");
 for (const q of [1, 2, 3, 4] as const) ok(parseKey(buildKey({ ...parts, fiscalQuarter: q }))!.fiscalQuarter === q, `quarter ${q}`);
 
-for (const bad of ["", "   ", "AAL|Load|2026", "AAL|Load|2026|Q3|x", "aal|Load|2026|Q5", "AAL||2026|Q3", "AAL|Load|26|Q3", "AAL|Load|2026|Q0", "AAL|Load|2026|Q5",
+for (const bad of ["", "   ", "AAL|Load|2026", "AAL|Load|2026|Q3|x", "aal|Load|2026|Q5", "AAL||2026|Q3", "AAL|Load|26|Q3", "AAL|Load|2026|Q5", "AAL|Load|2026|FY",
   "1AAL|Load|2026|Q3", "AAL|Load|2026|3", "AAL|Load|20266|Q3", "|Load|2026|Q3", "AAL| |2026|Q3"])
   ok(validateKey(bad).ok === false && parseKey(bad) === null, `rejected: ${JSON.stringify(bad)}`);
 const why = validateKey("AAL|Load|2026|Q9");
@@ -38,3 +38,6 @@ ok(normalizeKey("AAL|Revenue (GAAP)|2026|Q3") !== normalizeKey("AAL|Revenue|2026
 ok(TICKER_ALIASES.FB === "META" && normalizeKey("FB|Daily Active People|2026|Q1") === "META|daily active people|2026|Q1", "FB -> META");
 ok(normalizeKey("AAL|FB|2026|Q1") === "AAL|fb|2026|Q1", "aliases never touch the metric");
 console.log("keys.check: ok");
+// Full fiscal year (M Science AF_QUARTER_NUM 0, Kalshi "in fiscal 2026") is quarter 0.
+{ const v = validateKey("ACME|Demo US Comps|2027|Q0"); if (!v.ok || v.parts.fiscalQuarter !== 0) throw new Error("FAIL: Q0 = full year accepted"); }
+console.log("keys.check: full-year keys ok");

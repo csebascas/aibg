@@ -1,7 +1,12 @@
-import { useEffect, useState } from "react";
+import { useEffect, useMemo, useState } from "react";
 import { type MatchIndex, loadMatchIndex } from "../../lib/matchIndex";
 import { type PipelineResult, runPipeline } from "../../lib/pipeline";
-import { AccuracyOverview } from "./AccuracyOverview";
+import { Backtest } from "./Backtest";
+import { Decisions, reviewTiers } from "./Decisions";
+import { AutoLinked, BlockedList, Funnel, funnelKeys } from "./Funnel";
+import { Headline } from "./Headline";
+import { LinkReview, suspectKeys, useLinkChecks } from "./LinkReview";
+import { Method } from "./Method";
 import { ContractQuarterDetail } from "./ContractQuarterDetail";
 import { ContractWorkbench } from "./ContractWorkbench";
 import { Results, type KMethod, type Split } from "./Results";
@@ -19,7 +24,6 @@ type BaselineAudit = {
   withReportedOutcome: number;
   withoutReportedOutcome: number;
 };
-type StructuralAudit = { structurallyScoredContractQuarters: number; structurallyScoredPublications: number; pipelineCounts: { noContract: number; pendingReview: number } };
 
 // M Science files remain in tab memory only; no client values are persisted or sent.
 export function MatchPage() {
@@ -37,20 +41,14 @@ export function MatchPage() {
   const [method, setMethod] = useState<KMethod>("median");
   const [excludedKeys, setExcludedKeys] = useState<Set<string>>(() => new Set());
   const [baseline, setBaseline] = useState<BaselineAudit | null>(null);
-  const [structuralAudit, setStructuralAudit] = useState<StructuralAudit | null>(null);
+  const [tab, setTab] = useState<Tab>("results");
+  const [reviewer, setReviewer] = useState("");
 
   useEffect(() => {
     let live = true;
     loadMatchIndex().then((value) => { if (!live) return; setIndex(value); setIndexState(value ? "ready" : "missing"); }).catch(() => live && setIndexState("error"));
     return () => { live = false; };
   }, []);
-  useEffect(() => {
-    fetch("/data/contracts/mscience_structural_audit.json")
-      .then((r) => r.ok ? r.json() : null)
-      .then((value: StructuralAudit | null) => setStructuralAudit(value))
-      .catch(() => setStructuralAudit(null));
-  }, []);
-
   useEffect(() => {
     fetch("/data/contracts/mscience_baseline_audit.json")
       .then((r) => r.ok ? r.json() : null)
@@ -94,27 +92,50 @@ export function MatchPage() {
     }
   }, [index, fileName, fileText, res, runIndexBuiltAt, runRevision, busy]);
 
+  const funnel = useMemo(() => (res && index ? funnelKeys(res, index) : []), [res, index]);
+  const sameQuarter = useMemo(() => new Set(funnel.filter((k) => k.quarterOnKalshi && !k.linked).map((k) => k.key)), [funnel]);
+  const likely = useMemo(() => (res ? [...reviewTiers(res).entries()].filter(([, t]) => t === "likely").length : 0), [res]);
+  const linkRows = useLinkChecks(res);
+  const suspects = useMemo(() => suspectKeys(linkRows), [linkRows]);
+  const suspectsIn = suspects.filter((k) => !excludedKeys.has(k));
+  const toggleExcluded = (key: string) => setExcludedKeys((old) => { const next = new Set(old); next.has(key) ? next.delete(key) : next.add(key); return next; });
+  const needFile = <section className="card card-pad"><p className="muted">Choose an M Science file above first.</p></section>;
+
   return <div className="mt">
     <Upload index={index} indexState={indexState} busy={busy} fileName={fileName} onFile={onFile} onRerun={rerun} />
-    {baseline && <section className="mt-baseline" aria-label="Reviewed match coverage">
-      <div><b>Reviewed coverage</b><span>{baseline.approvedMappings} of {baseline.expectedContractQuarters} PM-reviewed contract-quarters have approved Kalshi mappings.</span></div>
-      <div className="mt-baseline-stats"><span><b>{baseline.withReportedOutcome}</b> outcome values</span><span><b>{baseline.withoutReportedOutcome}</b> pending outcome data</span></div>
-      {!res && <small>This checks the public contract index. Uploading an export is still required to score M Science estimates at their publication times.</small>}
-    </section>}
-    {structuralAudit && <section className="mt-baseline mt-source-reconciliation" aria-label="Supplied M Science export structural audit">
-      <div><b>Supplied export: pipeline check</b><span>{structuralAudit.structurallyScoredContractQuarters} contract-quarters and {structuralAudit.structurallyScoredPublications} publications reach the full matching, pricing, and ladder-fit path.</span></div>
-      <div className="mt-baseline-stats"><span><b>{structuralAudit.pipelineCounts.noContract}</b> key misses</span><span><b>{structuralAudit.pipelineCounts.pendingReview}</b> waiting for review</span></div>
-      <small>This is a value-free structural test of the supplied export. It uses public Kalshi outcomes only to test the path; it is not an M Science-versus-Kalshi accuracy result.</small>
-    </section>}
     {err && <div className="mt-warn"><b>The run stopped.</b> {err}</div>}
-    {res && <>
-      {baseline && <p className="mt-score-context">This file produced its own scored subset below. It is not the coverage denominator: the reviewed baseline is {baseline.approvedMappings} contract-quarters.</p>}
-      <AccuracyOverview res={res} method={method} excludedKeys={excludedKeys} />
-      <section className="mt-workspace" aria-label="Contract-quarter explorer">
-        <ContractWorkbench res={res} selectedKey={contractKey} onOpen={setContractKey} />
-        {contractKey ? <ContractQuarterDetail key={contractKey} res={res} contractKey={contractKey} method={method} onTrace={() => undefined} /> : <aside className="mt-inspector-empty"><h3>No reported contract-quarter selected</h3><p>Choose a scored quarter to compare each M Science estimate with Kalshi at that same publication time.</p></aside>}
-      </section>
-      <section className="mt-evidence-section"><h3>Evidence and robustness checks</h3><p>These graphs show the contract-level distribution, confidence range, and the effect of the far-out observation.</p><Results res={res} split={split} onSplit={setSplit} method={method} onMethod={setMethod} onTrace={() => undefined} onDrill={setContractKey} traceKey={contractKey ?? ""} excludedKeys={excludedKeys} onToggleExcluded={(key) => setExcludedKeys((old) => { const next = new Set(old); next.has(key) ? next.delete(key) : next.add(key); return next; })} onExcludeKeys={(keys) => setExcludedKeys((old) => new Set([...old, ...keys]))} onRestoreAll={() => setExcludedKeys(new Set())} /></section>
-    </>}
+    <nav className="tabs mt-tabs" role="tablist" aria-label="Sections">
+      {TABS.map((t) => <button key={t.id} role="tab" className="tab" aria-selected={tab === t.id} onClick={() => setTab(t.id)}>{t.label}{t.id === "matching" && res && (suspectsIn.length > 0 || likely > 0) && <span className="count">{suspectsIn.length > 0 ? `${suspectsIn.length} wrong links?` : `${likely} to check`}</span>}</button>)}
+    </nav>
+    {tab === "results" && (res ? <>
+      {suspectsIn.length > 0 && <div className="mt-warn"><b>{suspectsIn.length} linked contract-quarters look like wrong links</b> (Kalshi settled against M Science&rsquo;s own reported number), and they are still in these numbers. <button className="btn" onClick={() => setTab("matching")}>Review them</button> <button className="btn" onClick={() => setExcludedKeys((old) => new Set([...old, ...suspectsIn]))}>Leave them out</button></div>}
+      <Headline res={res} method={method} excluded={excludedKeys} />
+      <details className="mt-advanced"><summary>Detailed checks: significance tests, leaving contracts out, every contract&rsquo;s numbers</summary>
+        <Results res={res} split={split} onSplit={setSplit} method={method} onMethod={setMethod} onTrace={() => undefined} onDrill={(k) => { setContractKey(k); setTab("contracts"); }} traceKey={contractKey ?? ""} excludedKeys={excludedKeys} onToggleExcluded={toggleExcluded} onExcludeKeys={(keys) => setExcludedKeys((old) => new Set([...old, ...keys]))} onRestoreAll={() => setExcludedKeys(new Set())} />
+      </details>
+    </> : needFile)}
+    {tab === "contracts" && (res ? <section className="mt-workspace" aria-label="Contract-quarter explorer">
+      <ContractWorkbench res={res} selectedKey={contractKey} onOpen={setContractKey} />
+      {contractKey ? <ContractQuarterDetail key={contractKey} res={res} contractKey={contractKey} method={method} onTrace={() => undefined} /> : <aside className="mt-inspector-empty"><h3>Pick a contract-quarter</h3><p>See each M Science estimate next to Kalshi at that moment, and rebuild every number by hand.</p></aside>}
+    </section> : needFile)}
+    {tab === "matching" && (res && index ? <>
+      <LinkReview rows={linkRows} excluded={excludedKeys} onToggle={toggleExcluded} onExclude={(keys) => setExcludedKeys((old) => new Set([...old, ...keys]))} name={reviewer} onChanged={rerun} />
+      <Funnel keys={funnel} likely={likely} />
+      <Decisions res={res} name={reviewer} onName={setReviewer} onChanged={rerun} priority={sameQuarter} />
+      <AutoLinked res={res} name={reviewer} onChanged={rerun} />
+      <BlockedList keys={funnel} />
+      {baseline && <p className="muted">Reference list from the PM review: {baseline.approvedMappings} of {baseline.expectedContractQuarters} contract-quarters have an approved Kalshi event.</p>}
+    </> : needFile)}
+    {tab === "backtest" && (res ? <Backtest res={res} excluded={excludedKeys} /> : needFile)}
+    {tab === "method" && <Method />}
   </div>;
 }
+
+const TABS = [
+  { id: "results", label: "Results" },
+  { id: "contracts", label: "Contracts" },
+  { id: "matching", label: "Matching" },
+  { id: "backtest", label: "Backtest" },
+  { id: "method", label: "How it’s calculated" },
+] as const;
+type Tab = typeof TABS[number]["id"];

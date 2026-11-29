@@ -40,7 +40,7 @@ export interface ParsedUnit {
   label: string;
 }
 
-const SCALE: Record<string, number> = { "": 1, "$": 1, "K": 1e3, "000'S": 1e3, "000S": 1e3, "THOUSANDS": 1e3, "M": 1e6, "MM": 1e6, "MILLIONS": 1e6, "B": 1e9, "BN": 1e9, "BILLIONS": 1e9, "T": 1e12 };
+const SCALE: Record<string, number> = { "": 1, "$": 1, "#": 1, "K": 1e3, "000'S": 1e3, "000S": 1e3, "THOUSANDS": 1e3, "M": 1e6, "MM": 1e6, "MILLIONS": 1e6, "B": 1e9, "BN": 1e9, "BILLIONS": 1e9, "T": 1e12 };
 const COUNT_WORDS = new Set(["COUNT", "COUNTS", "UNIT", "UNITS"]);
 
 /**
@@ -52,6 +52,8 @@ export function parseUnit(raw: string): ParsedUnit | null {
   const label = raw.trim();
   if (!label) return null;
   if (label === "%" || /^percent(age)?$/i.test(label)) return { group: "%", scale: 1, label };
+  // US cents (per-unit airline metrics): dollars at 1/100. Only plain "cents"; other currencies' minor units are not guessed.
+  if (/^(us\s*)?cents?$/i.test(label)) return { group: "USD", scale: 0.01, label };
   const m = label.toUpperCase().match(/^([A-Z]+)\s*(?:\(([^)]*)\))?$/);
   if (!m) return null;
   const scale = SCALE[(m[2] ?? "").trim()];

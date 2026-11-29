@@ -10,11 +10,14 @@ Typical loop: pull, run a fetch script, push. A file is copied only when the oth
 older copy, so a push never overwrites a teammate's fresher fetch and nothing is ever deleted (turn on object
 versioning in the bucket if you want history). index.json is not synced: it is rebuilt locally after a pull.
 
-Only meta.json, raw.json and prices.parquet under public/data/contracts/ are ever uploaded: public market data.
-Client data must never go to the bucket; this script refuses any other file.
+Only meta.json, raw.json, prices.parquet and (Kalshi only) book.json under public/data/contracts/ are ever
+uploaded: public market data. book.json is the historical order book from scripts/fetch_kalshi_books.py (Predexon),
+shared since 2026-11-28 so each teammate does not re-pull ~400 MB at the free plan's 1 request/second.
+Client data must never go to the bucket; this script refuses any other file, and a book.json that is not a
+Predexon order-book file.
 
 Bucket layout: one folder per company, so each ticker's contracts sit together:
-    contracts/<venue>/<TICKER>/<contract id>/{prices.parquet, raw.json, meta.json}
+    contracts/<venue>/<TICKER>/<contract id>/{prices.parquet, raw.json, meta.json[, book.json]}
     e.g. contracts/polymarket/META/meta-quarterly-earnings-gaap-eps-04-29-2026-6pt62/prices.parquet
 The local store has no ticker folder (public/data/contracts/<venue>/<id>/); the ticker comes from meta.json.
 
@@ -39,12 +42,23 @@ sys.path.insert(0, str(Path(__file__).resolve().parent))
 import contract_store as cs  # noqa: E402
 
 PREFIX = "contracts/"
-SYNCED = {"meta.json", "raw.json", "prices.parquet"}
+SYNCED = {"meta.json", "raw.json", "prices.parquet"}  # every shared contract has all three
+OPTIONAL = {"book.json"}  # Kalshi order-book history, shared when present
+ALLOWED = SYNCED | OPTIONAL
 VENUES = ("polymarket", "kalshi")
 TICKER = re.compile(r"^[A-Z0-9][A-Z0-9.-]{0,15}$")
 # Within a contract, meta.json goes last: it lists which days prices.parquet holds, so a sync cut off midway
 # leaves an older meta that under-claims (those days are fetched again) instead of one claiming missing days.
-ORDER = {"prices.parquet": 0, "raw.json": 1, "meta.json": 2}
+ORDER = {"prices.parquet": 0, "book.json": 1, "raw.json": 2, "meta.json": 3}
+
+
+def is_book(p: Path) -> bool:
+    """A real order-book file from fetch_kalshi_books.py: JSON with the Predexon source and a snapshot list."""
+    try:
+        d = json.loads(p.read_text())
+    except (OSError, ValueError):
+        return False
+    return isinstance(d, dict) and str(d.get("source", "")).startswith("predexon") and isinstance(d.get("snaps"), list)
 
 
 def sync_order(key: str) -> tuple:
@@ -88,6 +102,12 @@ def local_files() -> dict:
             continue
         for name, path in paths.items():
             out[f"{PREFIX}{venue}/{ticker}/{cid}/{name}"] = path
+        book = meta.parent / "book.json"
+        if venue == "kalshi" and book.exists():
+            if is_book(book):
+                out[f"{PREFIX}{venue}/{ticker}/{cid}/book.json"] = book
+            else:
+                print(f"skip {venue}/{cid}/book.json (not a Predexon order-book file)")
     return out
 
 
@@ -147,7 +167,7 @@ def main():
         for key, (etag, modified) in sorted(remote.items(), key=lambda kv: sync_order(kv[0])):
             parts = key[len(PREFIX):].split("/")
             if (len(parts) != 4 or parts[0] not in VENUES or not TICKER.match(parts[1]) or not parts[2]
-                    or parts[2].startswith(".") or parts[3] not in SYNCED):
+                    or parts[2].startswith(".") or parts[3] not in ALLOWED or (parts[3] == "book.json" and parts[0] != "kalshi")):
                 print(f"skip {key} (not contracts/<venue>/<TICKER>/<id>/<file>)")
                 continue
             venue, _, cid, name = parts

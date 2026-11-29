@@ -44,7 +44,7 @@ STORE = cs.PUBLIC / "kalshi"
 OUT = cs.PUBLIC / "match_index.json"
 DEFAULT_CROSSWALK = Path.home() / "client-data" / "metric_crosswalk.csv"
 INDEX_VERSION = "1"
-KEY_RE = re.compile(r"^[A-Z][A-Z0-9.\-]*\|[^|]+\|\d{4}\|Q[1-4]$")
+KEY_RE = re.compile(r"^[A-Z][A-Z0-9.\-]*\|[^|]+\|\d{4}\|Q[0-4]$")  # Q0 = full fiscal year
 
 # Month (1-12) each company's fiscal year ends. Hand-checked, small on purpose; a ticker missing here is
 # flagged "unknown_fiscal_year_end" and its events stay UNLABELED unless the year is clearly calendar-safe
@@ -261,7 +261,8 @@ def build_row(ms: list[dict], crosswalk: dict) -> dict:
     tq = TITLE_Q_RE.search(row["kalshiTitle"])
     if p0["quarter"] is None:
         flags.append("annual_not_quarterly")
-        row["unlabeledReason"] = "annual figure: the key needs a quarter"
+        row["fiscalQuarter"] = 0  # full fiscal year; M Science files label it AF_QUARTER_NUM 0
+        row["periodBasis"] = "annual"
         return row
     if tq and tq[1].upper() != f"Q{p0['quarter']}":
         flags.append("title_quarter_disagrees_with_rules")
@@ -367,8 +368,18 @@ def review(a, status):
             if not KEY_RE.match(a.key):
                 sys.exit("key must look like TICKER|Metric|2026|Q3")
             t, metric, fy, q = a.key.split("|")
-            if t != r["ticker"] or (r["fiscalYear"] and int(fy) != r["fiscalYear"]) or (r["fiscalQuarter"] and int(q[1]) != r["fiscalQuarter"]):
-                sys.exit("--key disagrees with the ticker / period read from Kalshi's own text")
+            annual = "annual_not_quarterly" in (r.get("parseFlags") or []) or r["fiscalQuarter"] == 0
+            if annual != (int(q[1]) == 0):
+                sys.exit("a yearly Kalshi market needs a Q0 (full-year) key, and a quarterly one needs Q1-Q4")
+            kq = 0 if annual else r["fiscalQuarter"]
+            period_differs = (r["fiscalYear"] is not None and int(fy) != r["fiscalYear"]) or (kq is not None and int(q[1]) != kq)
+            one_apart = not annual and r["fiscalYear"] is not None and kq is not None and abs((int(fy) * 4 + int(q[1])) - (r["fiscalYear"] * 4 + kq)) == 1
+            if t != r["ticker"] or (period_differs and not (getattr(a, "period_shift", False) and one_apart)):
+                sys.exit("--key disagrees with the ticker / period read from Kalshi's own text (use --period-shift for a one-quarter fiscal vs calendar label difference)")
+            if period_differs:
+                shift = f"M Science labels this {fy} {q}; Kalshi's text says {r['fiscalYear']} Q{r['fiscalQuarter']} (fiscal vs calendar)."
+                r["kalshiFiscalLabel"] = f"{r['fiscalYear']}|Q{r['fiscalQuarter']}"
+                a.note = f"{shift} {a.note or ''}".strip()
             r.update(matchKey=a.key, metric=metric, fiscalYear=int(fy), fiscalQuarter=int(q[1]), labelSource="MANUAL")
         elif not r["matchKey"]:
             sys.exit("no match key on this event: pass --key or add a crosswalk row and `update` first")
@@ -443,6 +454,7 @@ def main():
         p.add_argument("--note")
         if n == "approve":
             p.add_argument("--key")
+            p.add_argument("--period-shift", action="store_true", help="allow a key one quarter off Kalshi's label (fiscal vs calendar)")
     p = sub.add_parser("crosswalk-add")
     p.add_argument("--ticker", required=True)
     p.add_argument("--phrase", required=True)

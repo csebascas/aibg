@@ -51,13 +51,14 @@ const good = { eventTicker: "KXCOSTREV-26NOV", mscienceMetric: "Total Revenue", 
 for (const bad of [{ ...good, mscienceMetric: "a|b" }, { ...good, mscienceMetric: "" }, { ...good, by: "x;rm" }, { ...good, eventTicker: "../x" }, { ...good, mscienceMetric: "x".repeat(121) }])
   ok((await post("/approve", bad)).status === 400, "rejects " + JSON.stringify(bad).slice(0, 50));
 ok((await post("/approve", { ...good, eventTicker: "NOPE" })).status === 404, "unknown event");
-ok((await post("/approve", { ...good, eventTicker: "KXCOSTANN" })).status === 422, "annual refused");
 ok((await post("/approve", { ...good, eventTicker: "KXCOSTUNC" })).status === 422, "unclear refused");
 ok(calls.length === 0, "nothing spawned for refused requests");
 r = await post("/approve", good);
 ok(r.status === 200 && calls.length === 2, "approve runs crosswalk-add then approve");
 ok(calls[0][1] === "crosswalk-add" && calls[0].includes("--ticker=COST") && calls[0].includes("--phrase=total revenue") && calls[0].includes(`--crosswalk=${cw}`), "crosswalk-add args");
 ok(calls[1][1] === "approve" && calls[1].includes("--key=COST|Total Revenue|2027|Q1") && calls[1].includes("--by=Ana"), "approve key from the event's own period");
+calls.length = 0;
+ok((await post("/approve", { ...good, eventTicker: "KXCOSTANN" })).status === 200 && calls[1]?.includes("--key=COST|Total Revenue|2027|Q0"), "a yearly market is approved as Q0, the full fiscal year");
 ok((await post("/reject", { eventTicker: "KXCOSTREV-26NOV", by: "Ana" })).status === 400, "reject needs a note");
 ok((await post("/reject", { eventTicker: "KXCOSTREV-26NOV", by: "Ana", note: "wrong" })).status === 200, "reject");
 

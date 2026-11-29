@@ -223,7 +223,7 @@ export function ingestMScienceCsv(text: string, audit: AuditLog): IngestResult {
       const fiscalYear = Number(get(idx.fy));
       const fiscalQuarter = Number(get(idx.fq).trim().replace(/^Q/i, ""));
       try {
-        rawKey = buildKey({ ticker: get(idx.tk), metric: get(idx.metric), fiscalYear, fiscalQuarter: fiscalQuarter as 1 | 2 | 3 | 4 });
+        rawKey = buildKey({ ticker: get(idx.tk), metric: get(idx.metric), fiscalYear, fiscalQuarter: fiscalQuarter as 0 | 1 | 2 | 3 | 4 });
       } catch {
         return reject("match_key", "key_build_failed", "ticker, metric_name, fiscal_year and fiscal_quarter cannot be combined into a valid match_key.");
       }
@@ -244,7 +244,7 @@ export function ingestMScienceCsv(text: string, audit: AuditLog): IngestResult {
     }
     if (idx.fq >= 0 && get(idx.fq).trim()) {
       const fq = Number(get(idx.fq).replace(/^Q/i, ""));
-      if (!Number.isInteger(fq)) return reject("fiscal_quarter", "key_mismatch", "fiscal_quarter is not a whole number (1-4 or Q1-Q4).");
+      if (!Number.isInteger(fq)) return reject("fiscal_quarter", "key_mismatch", "fiscal_quarter is not a whole number (0-4 or Q0-Q4; 0 = full year).");
       if (fq !== parts.fiscalQuarter) return reject("fiscal_quarter", "key_mismatch", "fiscal_quarter does not agree with match_key.");
     }
 

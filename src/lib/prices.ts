@@ -13,7 +13,7 @@
 import type { AuditLog, Thresholds } from "./audit";
 import { DEFAULT_THRESHOLDS } from "./audit";
 import { type Minute, loadMeta, loadMinutes } from "./contracts";
-import type { IndexRow } from "./matchIndex";
+import { strikeFor, type IndexRow } from "./matchIndex";
 import type { MsRow } from "./ingest";
 
 export type Tick = Minute; // { t, p, bid?, ask?, vol?, oi? }, ascending t
@@ -119,7 +119,7 @@ export async function loadTicks(ev: IndexRow): Promise<LadderTicks[]> {
     // r2Paths look like contracts/kalshi/<TICKER>/<id>; the local store is flat (kalshi/<id>/), so the id is the last segment
     const id = path.split("/").pop()!;
     const meta = await loadMeta("kalshi", id);
-    const strike = meta.strike ?? ev.strikes[i];
+    const strike = strikeFor(ev, meta.strike, i);
     return strike === undefined || strike === null ? null : { marketTicker: id, strike, ticks: await loadMinutes(meta) };
   }));
   return out.filter((x): x is LadderTicks => x !== null);

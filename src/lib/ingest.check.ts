@@ -137,3 +137,7 @@ bad({ type: "MID_QUARTER" }, "estimate_type");
 { const a = new AuditLog("t"); const r = ingestMScienceCsv("﻿" + H + "\n" + row() + "\n", a); ok(r.clean.length === 1, "BOM stripped"); }
 
 console.log("ingest.check: all passed");
+// Unit labels seen in real exports (2026-11-27): "COUNT (#)" was rejected, dropping approved customer-count links.
+import { parseUnit as pu } from "./clientSchema";
+{ const a = pu("COUNT (#)"), b = pu("Cents"); if (!a || a.group !== "count" || a.scale !== 1 || !b || b.group !== "USD" || b.scale !== 0.01) throw new Error("FAIL: COUNT (#) and Cents units"); }
+console.log("ingest.check: real unit labels ok");

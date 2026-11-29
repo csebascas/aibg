@@ -155,14 +155,21 @@ export function createIdxHandler(o: IdxOptions) {
       return { ok: true };
     }
     const metric = str(b.mscienceMetric, "mscienceMetric", /^[^|]+$/, 120)!;
-    if (row.fiscalYear == null || row.fiscalQuarter == null || row.periodBasis === "unclear" || (row.parseFlags ?? []).includes("annual_not_quarterly"))
-      throw new HttpError(422, "the period of this event is annual or unclear; it cannot be approved here");
+    // A yearly market ("in fiscal 2026") is approved as quarter 0, the full year.
+    const annual = row.fiscalYear != null && (row.fiscalQuarter === 0 || (row.fiscalQuarter == null && (row.parseFlags ?? []).includes("annual_not_quarterly")));
+    if (annual) row.fiscalQuarter = 0;
+    if (row.fiscalYear == null || row.fiscalQuarter == null || (!annual && row.periodBasis === "unclear"))
+      throw new HttpError(422, "the period of this event is unclear; it cannot be approved here");
     if (!row.kalshiMetricPhrase) throw new HttpError(422, "no metric phrase was read from Kalshi's text");
     if (!TICKER_RE.test(row.ticker)) throw new HttpError(422, "event has no usable ticker");
-    const key = `${row.ticker}|${metric}|${row.fiscalYear}|Q${row.fiscalQuarter}`;
+    // Optional M Science period label, allowed only one quarter off Kalshi's (fiscal vs calendar); the script re-checks.
+    const msFy = typeof b.msFiscalYear === "number" && Number.isInteger(b.msFiscalYear) && b.msFiscalYear > 2000 && b.msFiscalYear < 2100 ? b.msFiscalYear : null;
+    const msFq = typeof b.msFiscalQuarter === "number" && [1, 2, 3, 4].includes(b.msFiscalQuarter) ? b.msFiscalQuarter : null;
+    const shifted = msFy !== null && msFq !== null && (msFy !== row.fiscalYear || msFq !== row.fiscalQuarter);
+    const key = shifted ? `${row.ticker}|${metric}|${msFy}|Q${msFq}` : `${row.ticker}|${metric}|${row.fiscalYear}|Q${row.fiscalQuarter}`;
     const cw = await o.run(o.python, [kidx, "crosswalk-add", `--ticker=${row.ticker}`, `--phrase=${row.kalshiMetricPhrase}`, `--metric=${metric}`, `--crosswalk=${o.crosswalkPath}`]);
     if (cw.code !== 0) throw pyFail(cw);
-    const args = [kidx, "approve", eventTicker, `--by=${by}`, `--key=${key}`];
+    const args = [kidx, "approve", eventTicker, `--by=${by}`, `--key=${key}`, ...(shifted ? ["--period-shift"] : [])];
     if (note) args.push(`--note=${note}`);
     const ap = await o.run(o.python, args);
     if (ap.code !== 0) throw pyFail(ap);

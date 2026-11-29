@@ -2,9 +2,11 @@
 // Fiscal periods only. Comparison is mechanical (trim, collapse spaces, uppercase ticker, casefold metric):
 // no synonyms, no fuzzy matching, so two metrics that differ by one word are different keys.
 
-export interface KeyParts { ticker: string; metric: string; fiscalYear: number; fiscalQuarter: 1 | 2 | 3 | 4 }
+/** fiscalQuarter 0 = the full fiscal year (M Science AF_QUARTER_NUM 0; Kalshi "in fiscal 2026" markets). */
+export type FiscalQuarter = 0 | 1 | 2 | 3 | 4;
+export interface KeyParts { ticker: string; metric: string; fiscalYear: number; fiscalQuarter: FiscalQuarter }
 
-export const MATCH_KEY_RE = /^[A-Z][A-Z0-9.\-]*\|[^|]+\|\d{4}\|Q[1-4]$/;
+export const MATCH_KEY_RE = /^[A-Z][A-Z0-9.\-]*\|[^|]+\|\d{4}\|Q[0-4]$/;
 
 // Renamed or duplicate share classes -> the one ticker we key on, so a key never changes when a ticker does.
 // Applied to the ticker only, never to the metric.
@@ -12,6 +14,10 @@ export const TICKER_ALIASES: Record<string, string> = {
   FB: "META",
   GOOG: "GOOGL",
   SQ: "XYZ",
+  // Exchange suffix where the base ticker is not another company (checked: TSCO.LN is Tesco, not TSCO, so no rule).
+  "ATZ.CN": "ATZ",
+  // Kalshi's yearly-series codes for the same companies.
+  AAPLA: "AAPL", NFLXA: "NFLX", NVDAA: "NVDA", ORCLA: "ORCL",
 };
 
 const squash = (s: string) => s.replace(/\s+/g, " ").trim();
@@ -43,9 +49,9 @@ export function validateKey(key: string): { ok: true; key: string; parts: KeyPar
     if (!/^[A-Z][A-Z0-9.\-]*$/.test(bits[0])) return { ok: false, reason: "Ticker must start with a letter and use A-Z, 0-9, \".\" or \"-\"." };
     if (bits[1] === "") return { ok: false, reason: "Metric is empty." };
     if (!/^\d{4}$/.test(bits[2])) return { ok: false, reason: "Fiscal year must be 4 digits." };
-    return { ok: false, reason: "Quarter must be Q1, Q2, Q3 or Q4." };
+    return { ok: false, reason: "Quarter must be Q1, Q2, Q3, Q4, or Q0 for the full year." };
   }
-  return { ok: true, key: n, parts: { ticker: bits[0], metric: bits[1], fiscalYear: Number(bits[2]), fiscalQuarter: Number(bits[3].slice(1)) as 1 | 2 | 3 | 4 } };
+  return { ok: true, key: n, parts: { ticker: bits[0], metric: bits[1], fiscalYear: Number(bits[2]), fiscalQuarter: Number(bits[3].slice(1)) as FiscalQuarter } };
 }
 
 export function parseKey(key: string): KeyParts | null {

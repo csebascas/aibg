@@ -25,8 +25,9 @@ export const idxCandidates = (ticker: string, fy?: number, fq?: number) => {
   if (fq) q.set("fq", String(fq));
   return json<IndexRow[]>(fetch(`/api/idx/candidates?${q}`));
 };
-export const idxApprove = (eventTicker: string, mscienceMetric: string, by: string, note?: string) =>
-  json<{ ok: boolean; row?: IndexRow }>(post("/api/idx/approve", { eventTicker, mscienceMetric, by, ...(note ? { note } : {}) }));
+/** period: M Science's fiscal year/quarter when it differs by one quarter from Kalshi's label (fiscal vs calendar). */
+export const idxApprove = (eventTicker: string, mscienceMetric: string, by: string, note?: string, period?: { fy: number; fq: number }) =>
+  json<{ ok: boolean; row?: IndexRow }>(post("/api/idx/approve", { eventTicker, mscienceMetric, by, ...(note ? { note } : {}), ...(period ? { msFiscalYear: period.fy, msFiscalQuarter: period.fq } : {}) }));
 export const idxReject = (eventTicker: string, by: string, note: string) =>
   json<{ ok: boolean }>(post("/api/idx/reject", { eventTicker, by, note }));
 export const idxRefresh = (tickers: string[], seriesFor: Record<string, string[]> = {}) => json<{ jobId: string }>(post("/api/idx/refresh", { tickers, seriesFor }));

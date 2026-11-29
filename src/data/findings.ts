@@ -137,6 +137,18 @@ export const FINDINGS: Finding[] = [
     ],
   },
   {
+    id: "predexon-kpi-book-history",
+    venue: "Kalshi",
+    title: "Predexon has historical Kalshi order books for our KPI ladders, free, from Jan 8 2026",
+    detail:
+      "Free-tier key, GET /v2/kalshi/orderbooks-subcent on six settled KPI markets picked by volume (KXTESLA-26-Q1, KXTSLA-26JULDELIV, KXMCD-26AUGCOMP, KXLOW-26AUGTXN, KXDDOG-26NOVCUST100K, KXSE-26NOVGMV): every one returned full two-sided books with sizes, from 30 levels a side on Tesla down to 3-4 levels on a market with $515 of total volume. Snapshots are written when the book changes (median gap 0.9 s on Tesla, 11 min on Lowe's), there is no periodic resync, and there is no 'newest first' option, so the book at time T is the last snapshot before T and you have to page forward to find it. Coverage starts 2026-01-08 (a Jan 5 window was empty, Jan 9 had data), which is 271 of the 305 settled KPI events in our store. That contradicts the Phase 2 deck's 'third-party history starts Oct 2025'. GET /v2/kalshi/trades?ticker=... also works free. The REST endpoints are free and unmetered; the bulk Parquet tick product is the paid one (see the correction below).",
+    checkedOn: "2026-11-27",
+    links: [
+      { label: "Predexon orderbook history (sub-cent) docs", url: "https://docs.predexon.com/api-reference/kalshi/orderbooks-subcent" },
+      { label: "Predexon pricing", url: "https://predexon.com/pricing" },
+    ],
+  },
+  {
     id: "predexon-ticks-not-free",
     venue: "Kalshi",
     title: "Predexon's bulk tick/orderbook data is priced per pull, despite 'orderbook history free on all plans'",
