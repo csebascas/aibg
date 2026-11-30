@@ -60,10 +60,17 @@ ok(doc.getPages().every((p) => Math.round(p.getWidth()) === 612 && Math.round(p.
 ok(doc.getTitle() === "M Science estimates vs Kalshi prediction markets", "document title");
 ok(pages[0].includes("Synthetic demonstration") && pages[0].includes("Agreed default backtest") && pages[0].includes("$310") && pages[0].includes("Small sample"), "labeled fixture, default and sample caveat on first page");
 ok(!pages[0].includes("$550") && !pages[0].includes("Data and matching coverage"), "abstract has its own page");
+ok(pages.some((p) => p.includes("2. Forecast accuracy") && p.includes("Figure 2.") && p.includes("95% confidence interval")), "accuracy explanation and confidence interval share a page");
+ok(pages.some((p) => p.includes("By time before the company report") && p.includes("Figure 3.") && p.includes("days before")), "lead-time heading, chart and table share a page");
+ok(pages.some((p) => p.includes("Retrospective sensitivity analysis") && p.includes("Net return on simulated spending") && p.includes("Highest observed return")), "simulation explanation, chart and result share a page");
+ok(pages.some((p) => p.includes("Matching stages") && p.includes("37.5%") && p.includes("Linked to a Kalshi event")), "funnel preserves stage labels and exact counts and shares");
 ok(content.includes("Retrospective sensitivity analysis") && content.includes("$550"), "release eligible retrospective results only in sensitivity section");
 ok(content.includes("Highest observed return") && !pages[0].includes("Highest observed return"), "rank reportable outcomes only in the sensitivity section");
 ok(!content.includes("$999") && !content.includes("12.3%"), "suppress small backtest and volume subgroup outcomes");
 ok(content.includes("synthetic-index") && content.includes("synthetic-revision"), "provenance appears in the report");
+ok(doc.getPages().reduce((count, page) => count + (page.node.Annots()?.size() ?? 0), 0) === 4, "public references have clickable PDF annotations");
+ok(content.includes("6. References") && content.includes("10.1016/j.ijforecast.2006.03.001") && content.includes("5. Limitations"), "sources and limitations accompany exported results");
+ok(content.includes("Net return on simulated spending"), "sensitivity chart caption describes the measured return");
 ok(content.includes("Manual exclusions") && content.includes("full input"), "exclusion scope is visible");
 ok(!content.includes("Appendix") && !content.includes("Every quarter"), "individual outcomes remain outside the shareable report");
 

@@ -1,4 +1,5 @@
 import { useEffect, useRef, useState } from "react";
+import { ReportStudy } from "./ReportStudy";
 import { DEFAULT_RULES, PUB_STATUS_LABEL, runStage1, valueAtDecision, type Stage1Summary } from "../../lib/backtest";
 import { BOOK_HISTORY_START } from "../../lib/books";
 import { byPeriod, byVolume, perQuarter, summarize, type Summary } from "../../lib/breakouts";
@@ -7,14 +8,10 @@ import { runMkTests } from "../../lib/mkTests";
 import type { PipelineResult } from "../../lib/pipeline";
 import { loadPublications } from "../../lib/publications";
 import type { BacktestVariant, ReportGroup, ReportSummary } from "../../lib/report";
-import { comparisonInputs, K_METHODS, MIN_REPORT_QUARTERS, observations, type KMethod } from "../../lib/scoring";
+import { comparisonInputs, K_METHODS, observations, type KMethod } from "../../lib/scoring";
 import { NEAR_CLOSE_HOURS } from "../../lib/select";
 import type { FunnelKey } from "./Funnel";
 import "./report.css";
-
-// The Report tab: gathers the numbers the other tabs show into a plain summary, and lib/report.ts turns it into a PDF.
-// The PDF is a Blob in this tab's memory (shown in the browser's own viewer through a blob: URL) until the person
-// downloads it. Nothing is sent anywhere; the order books it reads are public files on this machine.
 
 export interface ReportInput {
   res: PipelineResult; method: KMethod; excluded: Set<string>;
@@ -108,44 +105,82 @@ export async function gatherReport({ res, method, excluded, funnel, likely, susp
 
 export function Report(props: ReportInput) {
   const { res, method, excluded, funnel, likely, suspects, analysisRevision, indexBuiltAt } = props;
-  const [pdf, setPdf] = useState<{ url: string; name: string; from: ReportInput } | null>(null);
-  const [busy, setBusy] = useState(false);
-  const [err, setErr] = useState<string | null>(null);
-  const live = useRef(true);
-  const autoStarted = useRef(false);
+  const [snapshot, setSnapshot] = useState<{ summary: ReportSummary; from: ReportInput; attempt: number } | null>(null);
+  const [failure, setFailure] = useState<string | null>(null);
+  const [attempt, setAttempt] = useState(0);
 
-  const build = async () => {
-    setBusy(true); setErr(null); setPdf(null);
-    try {
-      const summary = await gatherReport(props);
-      const { buildReportPdf } = await import("../../lib/report"); // pdf-lib loads only when a report is built
-      const bytes = await buildReportPdf(summary);
-      const url = URL.createObjectURL(new Blob([bytes], { type: "application/pdf" }));
-      if (!live.current) { URL.revokeObjectURL(url); return; }
-      setPdf({ url, name: `mscience-kalshi-report-${summary.generatedAt}-${summary.provenance.runId.slice(0, 8)}.pdf`, from: props });
-    } catch (e) { if (live.current) setErr(e instanceof Error ? e.message : "The report could not be built."); }
-    finally { if (live.current) setBusy(false); }
-  };
-  useEffect(() => { live.current = true; return () => { live.current = false; }; }, []);
   useEffect(() => {
-    if (suspects === null || autoStarted.current) return;
-    autoStarted.current = true;
-    void build();
-  }, [suspects]);
-  useEffect(() => () => { if (pdf) URL.revokeObjectURL(pdf.url); }, [pdf]); // free the old PDF when replaced or the tab closes
-  const stale = pdf !== null && (pdf.from.res !== res || pdf.from.method !== method || pdf.from.excluded !== excluded || pdf.from.funnel !== funnel
-    || pdf.from.likely !== likely || pdf.from.suspects !== suspects || pdf.from.analysisRevision !== analysisRevision || pdf.from.indexBuiltAt !== indexBuiltAt);
+    if (suspects === null) return;
+    let current = true;
+    setFailure(null);
+    const from = { res, method, excluded, funnel, likely, suspects, analysisRevision, indexBuiltAt };
+    gatherReport(from).then(
+      (summary) => { if (current) setSnapshot({ summary, from, attempt }); },
+      (error: unknown) => { if (current) setFailure(error instanceof Error ? error.message : "Report data is unavailable."); },
+    );
+    return () => { current = false; };
+  }, [res, method, excluded, funnel, likely, suspects, analysisRevision, indexBuiltAt, attempt]);
 
-  return <section className="card card-pad mt-report" aria-labelledby="report-title">
-    <h3 id="report-title">Report</h3>
-    <p>Build a PDF for external readers with aggregate results, sample counts, and methods. Accuracy and trading results require at least {MIN_REPORT_QUARTERS} contributing contract-quarters. Accuracy uses the selected Kalshi method across all tiers after manual exclusions. The backtest uses the agreed default and shows alternate rules as sensitivity checks. Matching coverage describes the full input from 2024 onward.</p>
-    <div className="mt-report-bar">
-      <button className="btn" onClick={() => void build()} disabled={busy || suspects === null}>{busy ? "Building…" : pdf ? "Build report again" : "Build report"}</button>
-      {pdf && !stale && !busy && <a className="btn primary mt-report-dl" href={pdf.url} download={pdf.name}>Download PDF</a>}
-    </div>
-    {suspects === null && <p role="status">Checking settlement links before building the report…</p>}
-    {stale && <p className="mt-warn">The analysis or link checks changed. Build the report again for the current results.</p>}
-    {err && <p className="mt-warn"><b>The report could not be built.</b> {err}</p>}
-    {pdf && !stale && !busy && <iframe className="mt-report-frame" src={pdf.url} title="Report preview" />}
+  const from = snapshot?.from;
+  const summary = snapshot?.attempt === attempt && from?.res === res && from.method === method && from.excluded === excluded
+    && from.funnel === funnel && from.likely === likely && from.suspects === suspects && from.analysisRevision === analysisRevision
+    && from.indexBuiltAt === indexBuiltAt ? snapshot.summary : null;
+
+  return <section className="mt-report" aria-labelledby="report-title">
+    <header className="report-hero">
+      <div>
+        <p className="report-kicker">Research report</p>
+        <h3 id="report-title">M Science estimates vs. Kalshi markets</h3>
+        <p>Matching coverage, forecast accuracy, and a historical trading simulation.</p>
+        {summary && <p className="report-hero-meta">{summary.methodLabel} · Generated <time dateTime={summary.generatedAt}>{summary.generatedAt}</time> UTC</p>}
+      </div>
+      {summary && <ReportDownload key={summary.provenance.runId} summary={summary} />}
+    </header>
+    {summary ? <ReportStudy summary={summary} /> :
+      <div className="report-section">
+        {failure ? <><p role="alert">{failure}</p><button className="btn" onClick={() => { setFailure(null); setAttempt(attempt + 1); }}>Retry report</button></> :
+          <p role="status">{suspects === null ? "Checking linked outcomes…" : "Preparing the report and historical simulation…"}</p>}
+      </div>}
   </section>;
+}
+
+function ReportDownload({ summary }: { summary: ReportSummary }) {
+  const [download, setDownload] = useState<{ url: string; from: ReportSummary } | null>(null);
+  const [busy, setBusy] = useState(false);
+  const [error, setError] = useState<string | null>(null);
+  const live = useRef(false);
+  useEffect(() => {
+    live.current = true;
+    return () => { live.current = false; };
+  }, []);
+  useEffect(() => () => { if (download) URL.revokeObjectURL(download.url); }, [download]);
+
+  const exportPdf = async () => {
+    setBusy(true);
+    setError(null);
+    try {
+      const { buildReportPdf } = await import("../../lib/report");
+      const bytes = await buildReportPdf(summary);
+      if (!live.current) return;
+      const url = URL.createObjectURL(new Blob([bytes], { type: "application/pdf" }));
+      setDownload({ url, from: summary });
+      const link = document.createElement("a");
+      link.href = url;
+      link.download = filename;
+      document.body.append(link);
+      link.click();
+      link.remove();
+    } catch (cause) {
+      if (live.current) setError(cause instanceof Error ? cause.message : "PDF export failed.");
+    } finally {
+      if (live.current) setBusy(false);
+    }
+  };
+
+  const filename = `mscience-kalshi-report-${summary.generatedAt}-${summary.provenance.runId.slice(0, 8)}.pdf`;
+  return <div className="report-export">
+    {download?.from === summary ? <a className="report-download" href={download.url} download={filename}>Download PDF</a> :
+      <button className="report-download" type="button" onClick={() => void exportPdf()} disabled={busy}>{busy ? "Preparing PDF…" : "Download PDF"}</button>}
+    {error && <p role="alert">{error}</p>}
+  </div>;
 }

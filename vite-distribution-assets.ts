@@ -19,6 +19,12 @@ export function distributionAssets(): Plugin {
     apply: "build",
     config: () => ({ publicDir: false }),
     configResolved(config) { root = config.root; },
+    generateBundle() {
+      for (const file of ["nunito-sans-OFL.txt", "spectral-OFL.txt"]) {
+        const source = fs.readFileSync(new URL(`./src/assets/fonts/${file}`, import.meta.url));
+        this.emitFile({ type: "asset", fileName: `assets/${file}`, source });
+      }
+    },
     writeBundle({ dir }) {
       if (!dir) throw new Error("Distribution assets require an output directory.");
       const data = path.join(fs.realpathSync(root), "public/data");

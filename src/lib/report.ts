@@ -3,8 +3,10 @@
 // Charts are drawn from the numbers with lines, rectangles and circles. The bytes never leave the browser until
 // the person downloads them. Colors are the light-theme values of the tokens in src/styles.css.
 
-import { PDFDocument, StandardFonts, rgb, type PDFFont, type PDFPage } from "pdf-lib";
+import { PDFDocument, PDFString, StandardFonts, rgb, type PDFFont, type PDFPage } from "pdf-lib";
 import { MIN_REPORT_QUARTERS } from "./scoring";
+import { FUNNEL_COLORS, FUNNEL_HEIGHT, funnelSegment } from "./reportFunnel";
+import { REPORT_LIMITATIONS, REPORT_REFERENCES } from "./reportReferences";
 
 export interface ReportGroup {
   label: string;
@@ -48,7 +50,6 @@ export interface ReportSummary {
     meanDiff: number | null; ci: [number, number] | null; p: number | null;
     side: { hits: number; n: number; p: number | null };
     byTiming: ReportGroup[]; byVolume: ReportGroup[];
-    /** M Science error minus Kalshi error, one per contract-quarter. */
   };
   backtest: null | {
     budget: number; feeRate: number; maxBookAgeHours: number; bookHistoryStart: string;
@@ -100,9 +101,9 @@ const plural = (n: number, one: string, many = `${one}s`) => `${n.toLocaleString
 const hex = (h: string) => rgb(parseInt(h.slice(1, 3), 16) / 255, parseInt(h.slice(3, 5), 16) / 255, parseInt(h.slice(5, 7), 16) / 255);
 type Color = ReturnType<typeof rgb>;
 const C = {
-  ink: hex("#0b0b0b"), ink2: hex("#52514e"), muted: hex("#6f6d68"), grid: hex("#e1e0d9"), axis: hex("#c3c2b7"),
-  panel: hex("#f3f2ee"), plain: hex("#a9a79f"), kalshi: hex("#eb6834"), client: hex("#7c4dd6"),
-  good: hex("#0ca30c"), goodInk: hex("#006300"), bad: hex("#d03b3b"), white: rgb(1, 1, 1),
+  ink: hex("#122943"), ink2: hex("#3d5466"), muted: hex("#566b7a"), grid: hex("#dbe5eb"), axis: hex("#a5b7c5"),
+  panel: hex("#eaf1f4"), plain: hex("#718899"), kalshi: hex("#be4e29"), client: hex("#006c70"),
+  good: hex("#006c70"), goodInk: hex("#006c70"), bad: hex("#a32d39"),
 };
 
 /** Round-number axis ticks from at or below lo to at or above hi; the first and last are the axis ends. */
@@ -128,6 +129,8 @@ export async function buildReportPdf(s: ReportSummary): Promise<Uint8Array> {
   const R = await doc.embedFont(StandardFonts.TimesRoman);
   const B = await doc.embedFont(StandardFonts.TimesRomanBold);
   const I = await doc.embedFont(StandardFonts.TimesRomanItalic);
+  const S = await doc.embedFont(StandardFonts.Helvetica);
+  const SB = await doc.embedFont(StandardFonts.HelveticaBold);
   doc.setTitle(TITLE);
   doc.setSubject("Accuracy and backtest report");
   doc.setCreator("Prediction-market data explorer (local)");
@@ -138,14 +141,28 @@ export async function buildReportPdf(s: ReportSummary): Promise<Uint8Array> {
   let y = H - MT;
   let figNo = 0;
   const newPage = () => { page = doc.addPage([W, H]); y = H - MT; };
-  const ensure = (h: number) => { if (y - h < MB) newPage(); };
+  let measuring = false;
+  const ensure = (h: number) => {
+    if (!measuring && y - h < MB && y < H - MT) newPage();
+  };
+  // Lay out the block without emitting PDF operations before deciding where it fits.
+  const keepTogether = (draw: () => void) => {
+    const start = y;
+    measuring = true;
+    draw();
+    const height = start - y;
+    measuring = false;
+    y = start;
+    if (height <= H - MT - MB) ensure(height);
+    draw();
+  };
 
   const width = (t: string, f: PDFFont, size: number) => f.widthOfTextAtSize(t, size);
   const put = (t: string, x: number, yy: number, size: number, f: PDFFont = R, color: Color = C.ink, align: "l" | "r" | "c" = "l") => {
     const text = pdfSafe(t);
     if (!text) return 0;
     const w = width(text, f, size);
-    page.drawText(text, { x: align === "l" ? x : align === "r" ? x - w : x - w / 2, y: yy, size, font: f, color });
+    if (!measuring) page.drawText(text, { x: align === "l" ? x : align === "r" ? x - w : x - w / 2, y: yy, size, font: f, color });
     return w;
   };
   /** Longest prefix that fits, with an ellipsis when cut. */
@@ -156,8 +173,8 @@ export async function buildReportPdf(s: ReportSummary): Promise<Uint8Array> {
     return `${text.trimEnd()}…`;
   };
   const line = (x1: number, y1: number, x2: number, y2: number, color: Color = C.axis, thickness = 0.75, dash?: number[]) =>
-    page.drawLine({ start: { x: x1, y: y1 }, end: { x: x2, y: y2 }, color, thickness, dashArray: dash });
-  const rect = (x: number, yy: number, w: number, h: number, color: Color) => page.drawRectangle({ x, y: yy, width: w, height: h, color });
+    !measuring && page.drawLine({ start: { x: x1, y: y1 }, end: { x: x2, y: y2 }, color, thickness, dashArray: dash });
+  const rect = (x: number, yy: number, w: number, h: number, color: Color) => !measuring && page.drawRectangle({ x, y: yy, width: w, height: h, color });
 
   // `**bold**` inside a string switches to bold; punctuation right after a bold run stays attached to it.
   const tokens = (text: string, base: PDFFont): Tok[] => {
@@ -184,6 +201,7 @@ export async function buildReportPdf(s: ReportSummary): Promise<Uint8Array> {
     return lines.filter((l) => l.length);
   };
   const drawLines = (lines: Tok[][], x0: number, size: number, lead: number, base: PDFFont, color: Color, onFirst?: (baseline: number) => void) => {
+    if (measuring) { y -= lines.length * lead; return; }
     const space = width(" ", base, size);
     lines.forEach((ln, i) => {
       ensure(lead);
@@ -202,6 +220,7 @@ export async function buildReportPdf(s: ReportSummary): Promise<Uint8Array> {
   const para = (text: string, o: { size?: number; font?: PDFFont; color?: Color; indent?: number; gap?: number; bullet?: boolean } = {}) => {
     const size = o.size ?? 11, base = o.font ?? R, indent = (o.indent ?? 0) + (o.bullet ? 14 : 0);
     const lines = layout(tokens(text, base), size, CW - indent, base);
+    ensure(lines.length * size * 1.36 + (o.gap ?? 6));
     drawLines(lines, ML + indent, size, size * 1.36, base, o.color ?? C.ink,
       o.bullet ? (bl) => put("•", ML + indent - 11, bl, size, R, C.ink2) : undefined);
     y -= o.gap ?? 6;
@@ -213,7 +232,7 @@ export async function buildReportPdf(s: ReportSummary): Promise<Uint8Array> {
     const size = level === 1 ? 15 : 12;
     ensure(size + keep);
     y -= level === 1 ? 12 : 6;
-    put(text, ML, y - size, size, B);
+    put(text, ML, y - size, size, SB);
     y -= size + (level === 1 ? 6 : 6);
     if (level === 1) { line(ML, y, ML + CW, y, C.axis, 0.75); y -= 10; }
   };
@@ -233,9 +252,11 @@ export async function buildReportPdf(s: ReportSummary): Promise<Uint8Array> {
   };
   const figure = (h: number, caption: string, draw: (x: number, top: number, w: number, h: number) => void) => {
     const cap = layout(tokens(`**Figure ${figNo + 1}.** ${caption}`, I), 9.5, CW, I);
-    ensure(h + cap.length * 13 + 14);
-    figNo++;
-    draw(ML, y, CW, h);
+    ensure(h + cap.length * 12.5 + 16);
+    if (!measuring) {
+      figNo++;
+      draw(ML, y, CW, h);
+    }
     y -= h + 6;
     drawLines(cap, ML, 9.5, 12.5, I, C.ink2);
     y -= 10;
@@ -243,7 +264,7 @@ export async function buildReportPdf(s: ReportSummary): Promise<Uint8Array> {
 
   const table = (cols: { head: string; w: number; align?: "l" | "r" }[], rows: Cell[][], size = 9.5) => {
     const rh = size + 6;
-    ensure(rh * (Math.min(rows.length, 12) + 1.5)); // a short table stays on one page
+    ensure(rh * (Math.min(rows.length, 12) + 1) + 12); // a short table stays on one page
     const head = () => {
       ensure(rh * 2.2);
       line(ML, y, ML + CW, y, C.ink, 0.9);
@@ -254,7 +275,7 @@ export async function buildReportPdf(s: ReportSummary): Promise<Uint8Array> {
     };
     head();
     rows.forEach((r, i) => {
-      if (y - rh < MB) { newPage(); head(); }
+      if (!measuring && y - rh < MB) { newPage(); head(); }
       if (i % 2) rect(ML, y - rh, CW, rh, C.panel);
       let x = ML;
       r.forEach((cell, j) => {
@@ -269,19 +290,6 @@ export async function buildReportPdf(s: ReportSummary): Promise<Uint8Array> {
   };
 
   // ── charts ──
-
-  /** Horizontal bars with a label column, e.g. the matching funnel. */
-  const hbars = (x: number, top: number, w: number, rows: { label: string; note?: string; v: number; text: string; color: Color }[], max: number, lw = 170) => {
-    const vw = 54, bx = x + lw, bw = w - lw - vw - 8;
-    rows.forEach((r, i) => {
-      const cy = top - 30 - i * 30;
-      put(fit(r.label, R, 10.5, lw - 8), x, cy + (r.note ? 1 : -3.5), 10.5);
-      if (r.note) put(fit(r.note, I, 8.5, lw - 8), x, cy - 9, 8.5, I, C.muted);
-      rect(bx, cy - 6, bw, 12, C.panel);
-      if (max > 0 && r.v > 0) rect(bx, cy - 6, Math.max(1.5, (r.v / max) * bw), 12, r.color);
-      put(r.text, x + w, cy - 3.5, 10.5, B, C.ink, "r");
-    });
-  };
 
   /** Two bars per group (M Science, Kalshi) on one percent axis. */
   const groupedBars = (x: number, top: number, w: number, h: number, groups: ReportGroup[], unit: string) => {
@@ -327,14 +335,17 @@ export async function buildReportPdf(s: ReportSummary): Promise<Uint8Array> {
   const suppressed = `Results are withheld for groups with fewer than ${MIN_REPORT_QUARTERS} contributing contract-quarters.`;
 
   // ── abstract ──
-  put(`${s.synthetic ? "Synthetic demonstration" : "Study report"} · generated ${s.generatedAt} · Kalshi method: ${s.methodLabel}`, ML, y - 9, 9.5, I, C.muted);
+  rect(ML, y + 4, 30, 3, C.client);
+  put(`${s.synthetic ? "Synthetic demonstration" : "Study report"} · generated ${s.generatedAt} · Kalshi method: ${s.methodLabel}`, ML, y - 9, 9.5, S, C.muted);
   y -= 20;
-  drawLines(layout(tokens(TITLE, B), 24, CW, B), ML, 24, 28, B, C.ink);
+  drawLines(layout(tokens(TITLE, SB), 27, CW, SB), ML, 27, 31, SB, C.ink);
   y -= 5;
   line(ML, y, ML + CW, y, C.ink, 1.2);
   y -= 10;
   heading("Abstract");
-  para("This study compares M Science forecasts with what Kalshi prices implied at the time of each update. Both forecasts are evaluated against the same reported company metric. A historical trading simulation estimates the return from trading on the M Science forecast using stored order books.");
+  para(s.synthetic
+    ? "This demonstration uses synthetic forecast, market, and order book records to exercise the paired accuracy and historical trading workflows."
+    : "This study compares M Science forecasts with what Kalshi prices implied at the time of each update. Both forecasts are evaluated against the same reported company metric. A historical trading simulation estimates the return from trading on the M Science forecast using stored order books.");
   if (standard && showTrade(standard)) {
     const bh = 62;
     rect(ML, y - bh, CW, bh, C.panel);
@@ -358,10 +369,20 @@ export async function buildReportPdf(s: ReportSummary): Promise<Uint8Array> {
   newPage();
   heading("1. Data and matching coverage");
   para(`**Unit counted.**  An estimate record is one candidate forecast update. Long-form exports are converted to estimate records before this count. Of **${plural(cov.rowsRead, "estimate record")}**, ingest rejected ${cov.rejected} and removed ${cov.duplicates} under the duplicate-observation or earnings-date rules. Accepted estimate rows covered ${plural(cov.tickers, "ticker")}. The funnel counts distinct contract-quarters from 2024 onward and includes matches without a usable Kalshi forecast or actual.`);
-  const fmax = Math.max(1, ...cov.funnel.map((f) => f.n));
-  figure(cov.funnel.length * 30 + 30, "Matching funnel for the full input. Each bar counts unique company-metric fiscal periods at that step.", (x, top, w) => {
-    legend([{ kind: "box", color: C.ink2, label: "Contract-quarters at this step" }], x, top - 8);
-    hbars(x, top, w, cov.funnel.map((f) => ({ label: f.label, note: f.note, v: f.n, text: f.n.toLocaleString("en-US"), color: C.ink2 })), fmax);
+  if (cov.funnel.length) figure(170, "Matching stages from the full input to linked events. Labels give exact counts and share of the initial input. The taper shows stage order.", (x, top, w) => {
+    const stages = cov.funnel.length;
+    const slot = w / stages;
+    const initial = cov.funnel[0].n;
+    cov.funnel.forEach(({ label, note, n }, i) => {
+      const cx = x + slot * (i + 0.5);
+      page.drawSvgPath(funnelSegment(i, stages, w), { x, y: top, color: hex(FUNNEL_COLORS[Math.min(i, FUNNEL_COLORS.length - 1)]) });
+      const share = initial ? pct(n / initial) : "-";
+      put(`${n.toLocaleString("en-US")}  ·  ${share}`, cx, top - FUNNEL_HEIGHT - 7, 10.5, SB, C.ink, "c");
+      put(fit(label, B, 9.5, slot - 8), cx, top - FUNNEL_HEIGHT - 23, 9.5, B, C.ink, "c");
+      layout(tokens(note, I), 8.5, slot - 12, I).forEach((row, j) => {
+        put(row.map(({ t }) => t).join(" "), cx, top - FUNNEL_HEIGHT - 36 - j * 11, 8.5, I, C.muted, "c");
+      });
+    });
   });
   bullet(`${plural(cov.notLinkedSameQuarter, "contract-quarter")} had a Kalshi event for the same company and fiscal period and remained unlinked. ${plural(cov.needsReview, "candidate")} were flagged for manual review.`);
   if (cov.suspectLinks === null) bullet("Settlement-link checks were still pending when this report was built.");
@@ -374,8 +395,9 @@ export async function buildReportPdf(s: ReportSummary): Promise<Uint8Array> {
   if (s.excluded.quarters) bullet(`Manual exclusions covered ${plural(s.excluded.quarters, "contract-quarter")} and ${plural(s.excluded.estimates, "linked publication")}. They apply to accuracy and backtesting. The matching funnel covers the full input.`);
 
   // ── 2. accuracy ──
+  newPage();
   heading("2. Forecast accuracy");
-  para("For each update, measure each forecast's absolute miss as a percentage of the magnitude of the reported value. Average each forecaster's misses within the period using the same updates. Give each period equal weight. The paired difference subtracts Kalshi's error from M Science's error, in percentage points. Negative values favor M Science.");
+  para("For each update, measure each forecast's absolute miss as a percentage of the magnitude of the reported value [1, 4]. Average each forecaster's misses within the period using the same updates. Give each period equal weight. The paired difference subtracts Kalshi's error from M Science's error, in percentage points. Negative values favor M Science.");
   if (showAccuracy) {
     table([{ head: "", w: 175 }, { head: "M Science", w: 79, align: "r" }, { head: "Kalshi", w: 75, align: "r" }, { head: "Difference", w: CW - 329, align: "r" }], [
       ["Median absolute percentage error", pct(a.mMedian), pct(a.kMedian), signedPts(a.mMedian !== null && a.kMedian !== null ? a.mMedian - a.kMedian : null)],
@@ -397,13 +419,15 @@ export async function buildReportPdf(s: ReportSummary): Promise<Uint8Array> {
     { title: "By time before the company report", description: "Elapsed 24-hour days from the market observation cutoff to midnight UTC on the indexed public report day. The windows use cutoffs at 3, 7, 14, 30, 60 and 90 days. Each upper bound and the overall 3-day floor are inclusive. Revisions within a window are averaged by quarter. A quarter can contribute to multiple windows.", groups: a.byTiming },
     { title: "By trading volume", description: "Contract-quarters are ranked into thirds by cumulative contracts traded across strikes through each observation cutoff, averaged over paired publications in the quarter.", groups: a.byVolume },
   ]) {
-    heading(title, 2, 105);
-    para(description, { size: 10.5 });
-    const release = showAccuracy && groups.every((g) => g.n === 0 || g.n >= MIN_REPORT_QUARTERS);
-    if (!release) para(suppressed, { size: 10, color: C.ink2 });
-    else if (groups.some((g) => g.n)) figure(190, "Mean absolute percentage errors by group. Lower bars indicate smaller errors.", (x, top, w, h) => groupedBars(x, top, w, h, groups, "quarter"));
-    table([{ head: "Group", w: 178 }, { head: "Quarters", w: 55, align: "r" }, { head: "M Science closer", w: 85, align: "r" }, { head: "M Science error", w: 81, align: "r" }, { head: "Kalshi error", w: CW - 399, align: "r" }],
-      groups.map((g) => [g.label, String(g.n), release ? pct(g.mCloser, 0) : "-", release ? pct(g.mErr) : "-", release ? pct(g.kErr) : "-"]));
+    keepTogether(() => {
+      heading(title, 2, 105);
+      para(description, { size: 10.5 });
+      const release = showAccuracy && groups.every((g) => g.n === 0 || g.n >= MIN_REPORT_QUARTERS);
+      if (!release) para(suppressed, { size: 10, color: C.ink2 });
+      else if (groups.some((g) => g.n)) figure(190, "Mean absolute percentage errors by group. Lower bars indicate smaller errors.", (x, top, w, h) => groupedBars(x, top, w, h, groups, "quarter"));
+      table([{ head: "Group", w: 178 }, { head: "Quarters", w: 55, align: "r" }, { head: "M Science closer", w: 85, align: "r" }, { head: "M Science error", w: 81, align: "r" }, { head: "Kalshi error", w: CW - 399, align: "r" }],
+        groups.map((g) => [g.label, String(g.n), release ? pct(g.mCloser, 0) : "-", release ? pct(g.mErr) : "-", release ? pct(g.kErr) : "-"]));
+    });
   }
 
   // ── 3. backtest ──
@@ -413,68 +437,121 @@ export async function buildReportPdf(s: ReportSummary): Promise<Uint8Array> {
   else {
     para("The simulation tests a rule for trading on each M Science forecast update. A strike is the threshold named in a Kalshi contract. YES pays $1 if the reported outcome exceeds that threshold. NO pays $1 otherwise.");
     heading("Eligibility and execution", 2, 86);
-    bullet(`**Require a verified publication time.** Use linked above-threshold markets and verified times from the study-format file. Require publication before midnight UTC on the indexed report day when known. Predexon history begins ${bt.bookHistoryStart} and varies by market.`);
+    bullet(`**Require a verified publication time.** Use linked above-threshold markets and verified times from the study-format file. Require publication before midnight UTC on the indexed report day when known. The local Predexon order book archive [3] begins ${bt.bookHistoryStart}. Coverage varies by market.`);
     bullet(`**Read the order book.** For each strike, use the newest snapshot at or before publication, at most ${bt.maxBookAgeHours} hours old. The order book records offers and how many contracts each offer can supply.`);
     bullet("**Choose a side.** Buy YES when the forecast exceeds the strike or NO when it falls below. Skip that strike when the two are equal.");
     bullet(`**Simulate purchases.** The agreed default is ${standard.label}, with both price bounds excluded. Take the cheapest eligible offers across strikes first, up to the recorded number of contracts and a fresh ${usd(bt.budget)} budget per update, including fees. At equal prices, start with the strike farther from the forecast.`);
     bullet(`**Charge fees.** For each purchase, multiply ${Math.round(bt.feeRate * 100)}% by the number of contracts bought, the price in dollars, and one minus that price. Round the fee up to the nearest cent.`);
     bullet("**Resolve and measure returns.** Use the recorded Kalshi outcome when available. Otherwise apply the strike rule to the reported value. Include an update in the return only when all its purchases have a known outcome.");
-    heading("Default simulation results", 2, 125);
-    para(`The default considered ${plural(standard.publications, "linked update")}. Of these, ${standard.eligible} met the eligibility rules, ${standard.selected} were selected, and ${standard.settled} had purchases that all resolved. Those resolved updates span ${standard.settledQuarters} contract-quarters.`, { size: 10.5 });
-    for (const skip of standard.skipped) para(`${skip.label}: ${skip.n}`, { indent: 14, bullet: true, size: 10, gap: 1 });
     const resultsTable = (variants: BacktestVariant[]) => table([
       { head: "Trading rules", w: 155 }, { head: "Resolved updates", w: 82, align: "r" }, { head: "Quarters", w: 48, align: "r" }, { head: "Spent", w: 61, align: "r" }, { head: "Net profit", w: 64, align: "r" }, { head: "Return", w: CW - 410, align: "r" },
     ], variants.map((v) => [v.label, String(v.settled), String(v.settledQuarters), showTrade(v) ? usd(v.spent) : "-", showTrade(v) ? signedUsd(v.pnl) : "-", showTrade(v) ? pct(v.roi) : "-"]));
-    resultsTable([standard]);
-    para("Spent is the cost of the purchases plus fees. Net profit is settlement payout minus spending. Return divides net profit by the amount spent.", { size: 10.5 });
-    heading("Retrospective sensitivity analysis", 2, 185);
-    para(`These variants change the price band or publication selection on the same historical sample. They provide sensitivity checks and have no independent validation. ${suppressed}`, { size: 10.5 });
-    resultsTable(bt.variants.filter((_, i) => i !== bt.standard));
-    const reportable = bt.variants.filter((variant) => showTrade(variant) && variant.roi !== null);
-    if (reportable.length > 1) {
-      const highest = Math.max(...reportable.map((variant) => variant.roi!));
-      const leaders = reportable.filter((variant) => variant.roi === highest);
-      const names = leaders.length === reportable.length ? "All displayed settings tied" : leaders.map((variant) => variant.label).join(" / ");
-      para(`Highest observed return among reportable settings, including the default: ${pct(highest)}. ${names}. Ranking used the same historical outcomes.`, { size: 10.5 });
-    }
+    keepTogether(() => {
+      heading("Default simulation results", 2, 125);
+      para(`The default considered ${plural(standard.publications, "linked update")}. Of these, ${standard.eligible} met the eligibility rules, ${standard.selected} were selected, and ${standard.settled} had purchases that all resolved. Those resolved updates span ${standard.settledQuarters} contract-quarters.`, { size: 10.5 });
+      for (const skip of standard.skipped) para(`${skip.label}: ${skip.n}`, { indent: 14, bullet: true, size: 10, gap: 1 });
+      resultsTable([standard]);
+      para("Spent is the cost of the purchases plus fees. Net profit is settlement payout minus spending. Return divides net profit by the amount spent.", { size: 10.5 });
+    });
+    keepTogether(() => {
+      heading("Retrospective sensitivity analysis", 2, 185);
+      para(`These variants change the price band or publication selection on the same historical sample. They provide sensitivity checks and have no independent validation. ${suppressed}`, { size: 10.5 });
+      resultsTable(bt.variants.filter((_, i) => i !== bt.standard));
+      const reportable = bt.variants.filter((variant) => showTrade(variant) && variant.roi !== null);
+      if (reportable.length > 1) {
+        const extent = Math.max(0.01, ...reportable.map((variant) => Math.abs(variant.roi!)));
+        figure(32 + reportable.length * 22, "Net return on simulated spending, including fees. The teal bar marks the default rules. Variants reuse historical outcomes. Only settings meeting the reporting threshold are shown.", (x, top, w, h) => {
+          const plotLeft = x + 180, plotWidth = w - 237;
+          const X = (value: number) => plotLeft + (value + extent) / (2 * extent) * plotWidth;
+          const zero = X(0);
+          line(zero, top - h + 8, zero, top - 16, C.axis);
+          put("0%", zero, top - 11, 8.5, R, C.muted, "c");
+          reportable.forEach((variant, i) => {
+            const row = top - 30 - i * 22;
+            const roi = variant.roi!;
+            const end = X(roi);
+            const baseline = variant === standard;
+            put(fit(variant.label, baseline ? B : R, 10, 172), x, row - 3, 10, baseline ? B : R);
+            if (end !== zero) rect(Math.min(zero, end), row - 4, Math.abs(end - zero), 8, baseline ? C.client : C.plain);
+            put(pct(roi), x + w, row - 3, 9.5, baseline ? B : R, C.ink, "r");
+          });
+        });
+        const highest = Math.max(...reportable.map((variant) => variant.roi!));
+        const leaders = reportable.filter((variant) => variant.roi === highest);
+        const names = leaders.length === reportable.length ? "All displayed settings tied" : leaders.map((variant) => variant.label).join(" / ");
+        para(`Highest observed return among reportable settings, including the default: ${pct(highest)}. ${names}. Ranking used the same historical outcomes.`, { size: 10.5 });
+      }
+    });
     const v = bt.value;
     if (v) {
-      heading("Realized payout minus midpoint", 2, 92);
-      para("For each strike with an outcome, a two-sided book and a qualifying ask, subtract the decision-time midpoint from the realized payout (100¢ or 0¢). The YES midpoint averages the best YES bid and ask. The NO midpoint is 100¢ minus that. Each eligible publication-strike counts once, regardless of fill size. Related strikes and revisions can move together.");
-      if (v.quarters >= MIN_REPORT_QUARTERS) {
-        para(`Across ${v.n} strike decisions in ${v.quarters} quarters, the mean midpoint was ${cents(v.avgMid)}, the mean payout was ${cents(payout(v))}, and the mean difference was ${cents(v.avgEdge, true)} per $1 contract before fees.`);
-      } else para(`Midpoints were available for decisions in ${plural(v.quarters, "contract-quarter")}. ${suppressed}`);
-      if (showTrade(standard)) para(`Simulated net profit per contract bought and resolved, including fees, was ${cents(v.capturedPerContract, true)}.`);
+      keepTogether(() => {
+        heading("Realized payout minus midpoint", 2, 92);
+        para("For each strike with an outcome, a two-sided book and a qualifying ask, subtract the decision-time midpoint from the realized payout (100¢ or 0¢). The YES midpoint averages the best YES bid and ask. The NO midpoint is 100¢ minus that. Each eligible publication-strike counts once, regardless of fill size. Related strikes and revisions can move together.");
+        if (v.quarters >= MIN_REPORT_QUARTERS) {
+          para(`Across ${v.n} strike decisions in ${v.quarters} quarters, the mean midpoint was ${cents(v.avgMid)}, the mean payout was ${cents(payout(v))}, and the mean difference was ${cents(v.avgEdge, true)} per $1 contract before fees.`);
+        } else para(`Midpoints were available for decisions in ${plural(v.quarters, "contract-quarter")}. ${suppressed}`);
+        if (showTrade(standard)) para(`Simulated net profit per contract bought and resolved, including fees, was ${cents(v.capturedPerContract, true)}.`);
+      });
     }
   }
 
   // ── 4. methods ──
   newPage();
   heading("4. Methods and reproducibility");
-  heading("Linking and timing requirements", 2);
-  bullet("Match by company, metric definition, and fiscal period. Check that the metric and strike units agree.");
-  bullet(`For trusted fiscal period ends, require the indexed report day or, if unavailable, settlement to occur ${s.rules.fiscalWindowDays[0]}–${s.rules.fiscalWindowDays[1]} days later.`);
-  bullet("Require the forecast or consensus to fall within the strike range, allowing a margin equal to the larger of the range's width and 25% of the largest absolute strike.");
-  bullet("Set the market observation cutoff to the supplied timestamp. Raw export timestamps are proxies. When the record provides only a date, use 23:59 New York time on the preceding day.");
-  bullet(`When Kalshi's close is known, require an exact and verified cutoff more than ${s.rules.nearCloseHours} hours before close. Date-only and unverified cutoffs must precede close.`);
+  keepTogether(() => {
+    heading("Linking and timing requirements", 2);
+    bullet("Match by company, metric definition, and fiscal period. Check that the metric and strike units agree.");
+    bullet(`For trusted fiscal period ends, require the indexed report day or, if unavailable, settlement to occur ${s.rules.fiscalWindowDays[0]}–${s.rules.fiscalWindowDays[1]} days later.`);
+    bullet("Require the forecast or consensus to fall within the strike range, allowing a margin equal to the larger of the range's width and 25% of the largest absolute strike.");
+    bullet("Set the market observation cutoff to the supplied timestamp. Raw export timestamps are proxies. When the record provides only a date, use 23:59 New York time on the preceding day.");
+    bullet(`When Kalshi's close is known, require an exact and verified cutoff more than ${s.rules.nearCloseHours} hours before close. Date-only and unverified cutoffs must precede close.`);
 
-  heading("Estimating the Kalshi forecast", 2);
-  bullet(`**Select one price per strike.** Use the midpoint of the latest two-sided quote at or before the cutoff when the spread is at most ${s.rules.spreadCapCents}¢. Otherwise use the last trade at or before the cutoff.`);
-  bullet(`**Exclude stale and missing prices.** Discard selected prices more than ${s.rules.staleHours} hours old. Require at least two remaining strike prices.`);
-  bullet("**Pool adjacent strikes when prices rise with the threshold.** A higher threshold should be harder to exceed. Average the pooled prices, weighting by contracts traded through the cutoff (minimum weight one). Bound the smoothed prices to 1–99¢.");
-  bullet(s.methodLabel === "50% threshold"
-    ? "**Read the 50% threshold.** Interpolate between the strikes that bracket 50¢. If the smoothed prices do not reach 50¢ within the observed strike range, this method provides no forecast."
-    : "**Estimate the distribution mean.** Convert the smoothed exceedance probabilities to normal quantiles and regress those quantiles on strike. Take the negative intercept divided by the slope. A positive slope is required.");
+  });
+  keepTogether(() => {
+    heading("Estimating the Kalshi forecast", 2);
+    bullet(`**Select one price per strike.** Use the midpoint of the latest two-sided quote at or before the cutoff when the spread is at most ${s.rules.spreadCapCents}¢. Otherwise use the last trade at or before the cutoff [2].`);
+    bullet(`**Exclude stale and missing prices.** Discard selected prices more than ${s.rules.staleHours} hours old. Require at least two remaining strike prices.`);
+    bullet("**Pool adjacent strikes when prices rise with the threshold.** A higher threshold should be harder to exceed. Average the pooled prices, weighting by contracts traded through the cutoff (minimum weight one). Bound the smoothed prices to 1–99¢.");
+    bullet(s.methodLabel === "50% threshold"
+      ? "**Read the 50% threshold.** Interpolate between the strikes that bracket 50¢. If the smoothed prices do not reach 50¢ within the observed strike range, this method provides no forecast."
+      : "**Estimate the distribution mean.** Convert the smoothed exceedance probabilities to normal quantiles and regress those quantiles on strike. Take the negative intercept divided by the slope. A positive slope is required.");
 
-  heading("Statistical analysis", 2);
-  bullet("Include a paired update when both forecasts are available and the reported value is finite and nonzero. Average the paired errors within each quarter before testing the mean difference.");
-  bullet("For the direction check, subtract the Kalshi forecast from the M Science forecast and from the reported value. Scale both gaps by the magnitude of the reported value and average each gap within the quarter. Count matching signs as hits and omit ties. Test the hit rate against 50%.");
-  bullet("The paired t-test assumes independent quarter-level differences. Quarters can share companies and market conditions. Timing and volume breakdowns are exploratory.");
-  bullet(`The report publishes aggregate outcomes and sample counts. ${suppressed}`);
+  });
+  keepTogether(() => {
+    heading("Statistical analysis", 2);
+    bullet("Include a paired update when both forecasts are available and the reported value is finite and nonzero. Average the paired errors within each quarter before testing the mean difference.");
+    bullet("For the direction check, subtract the Kalshi forecast from the M Science forecast and from the reported value. Scale both gaps by the magnitude of the reported value and average each gap within the quarter. Count matching signs as hits and omit ties. Test the hit rate against 50%.");
+    bullet(`The report publishes aggregate outcomes and sample counts. ${suppressed}`);
 
-  heading("Data and reproducibility", 2);
-  para("Inputs were the local M Science export, Kalshi rules and prices, and Predexon order books. Simulated purchases leave later order books unchanged.", { size: 10 });
-  para(`Run ID ${s.provenance.runId}. Analysis revision ${s.provenance.analysisRevision}. Kalshi match index ${s.provenance.indexVersion}, built ${s.provenance.indexBuiltAt}.`, { size: 10 });
+  });
+  keepTogether(() => {
+    heading("Data and reproducibility", 2);
+    para(`Run ID ${s.provenance.runId}. Analysis revision ${s.provenance.analysisRevision}. Kalshi match index ${s.provenance.indexVersion}, built ${s.provenance.indexBuiltAt}.`, { size: 10 });
+
+  });
+  keepTogether(() => {
+    heading("5. Limitations");
+    for (const { title, detail } of REPORT_LIMITATIONS) bullet(`**${title}.** ${detail}`);
+
+  });
+  heading("6. References");
+  if (s.synthetic) para("These references describe the production inputs and methods. The demonstration uses synthetic data.", { size: 10 });
+  for (const { id, title, detail, url } of REPORT_REFERENCES) {
+    keepTogether(() => {
+      para(`[${id}] **${title}** ${detail}`, { size: 10, gap: url ? 2 : 7 });
+      if (url) {
+        ensure(14);
+        const x = ML + 14, baseline = y - 9;
+        const linkWidth = put(url, x, baseline, 9, S, C.client);
+        const annotation = doc.context.obj({
+          Type: "Annot", Subtype: "Link", Rect: [x, baseline - 2, x + linkWidth, baseline + 8],
+          Border: [0, 0, 0], A: { S: "URI", URI: PDFString.of(url) },
+        });
+        if (!measuring) page.node.addAnnot(doc.context.register(annotation));
+        y -= 18;
+      }
+    });
+  }
 
   // ── running header and page numbers ──
   const pages = doc.getPages();

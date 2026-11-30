@@ -158,7 +158,7 @@ export function MatchPage() {
       {baseline && <p className="muted">Reference list from the PM review: {baseline.approvedMappings} of {baseline.expectedContractQuarters} contract-quarters have an approved Kalshi event.</p>}
     </> : needFile)}
     {tab === "backtest" && (res ? <Backtest res={res} excluded={excludedKeys} /> : needFile)}
-    {tab === "report" && (busy || indexState !== "ready" ? <p role="status">A completed run with the current index is required for export.</p> : res ? <Report res={res} method={method} excluded={excludedKeys} funnel={funnel} likely={likely} suspects={linkRows === null ? null : suspectsIn.length} analysisRevision={ANALYSIS_REVISION} indexBuiltAt={runIndexBuiltAt ?? "unavailable"} /> : needFile)}
+    {tab === "report" && (busy || indexState !== "ready" ? <p role="status">The report will be available after the analysis finishes with the current index.</p> : res ? <Report res={res} method={method} excluded={excludedKeys} funnel={funnel} likely={likely} suspects={linkRows === null ? null : suspectsIn.length} analysisRevision={ANALYSIS_REVISION} indexBuiltAt={runIndexBuiltAt ?? "unavailable"} /> : needFile)}
     {tab === "method" && <Method />}
     </div>
   </div>;

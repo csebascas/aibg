@@ -16,15 +16,14 @@ export default function App() {
       <header className="topbar">
         <div className="topbar-inner">
           <div className="brand">
-            <div>
-              <h1>M Science × Kalshi</h1>
-              <div className="sub">Local research dashboard · M Science forecasts and Kalshi markets</div>
-            </div>
+            <h1>Market Research</h1>
           </div>
+          <span className="workspace-label">Local workspace</span>
         </div>
       </header>
       <main className="shell">
         <div className="page-head">
+          <p className="page-kicker">M Science × Kalshi</p>
           <h2>Forecast accuracy and simulated trading returns</h2>
           <p>Compare paired forecasts against the same reported outcome. The backtest estimates returns for linked forecasts with a verifiable decision time and historical order-book coverage.</p>
         </div>

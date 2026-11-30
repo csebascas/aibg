@@ -1,5 +1,5 @@
 /* "Match & test" tab. Tokens come from src/styles.css; nothing here relies on colour alone. */
-.mt { display: grid; gap: 16px; }
+.mt { display: grid; grid-template-columns: minmax(0, 1fr); gap: 20px; }
 .mt h3 { margin: 0 0 4px; font-size: 18px; }
 .mt h4 { margin: 14px 0 6px; font-size: 15px; }
 .mt p { margin: 0 0 8px; color: var(--ink-2); }
@@ -11,7 +11,7 @@
 .mt-excluded-chip:hover { border-color: var(--ink-2); color: var(--ink); }
 .mt-excluded-chip b { color: var(--bad); font-size: 16px; line-height: .8; }
 .mt-exclude { padding: 3px 7px; font-size: 12.5px; }
-.mt-sec { scroll-margin-top: 80px; }
+.mt-sec { scroll-margin-top: 12px; }
 .mt-advanced { border: 1px solid var(--border); border-radius: 8px; background: var(--surface); }
 .mt-advanced > summary { cursor: pointer; padding: 11px 14px; color: var(--ink-2); font-weight: 600; }
 .mt-advanced[open] > summary { border-bottom: 1px solid var(--border); }
@@ -78,10 +78,10 @@
 .mt-delta-bad { color: var(--bad); }
 .mt-upload-steps { margin: 8px 0 0; padding-left: 20px; color: var(--ink-2); }
 .mt-upload-steps li { margin: 0 0 7px; }
-.mt-intake { display: grid; gap: 12px; padding: 18px; border: 1px solid var(--border); border-radius: 12px; background: var(--surface); }
-.mt-intake h3 { margin: 3px 0 5px; font-size: 23.5px; }
+.mt-intake { display: grid; gap: 14px; padding: clamp(16px, 3vw, 30px); border: 1px solid var(--border); border-radius: var(--radius); background: var(--surface); }
+.mt-intake h3 { margin: 3px 0 5px; font: 500 clamp(24px, 3vw, 31px)/1.17 var(--font-editorial); letter-spacing: -0.024em; }
 .mt-intake p { margin: 0; max-width: 720px; }
-.mt-dropzone { display: flex; align-items: center; justify-content: space-between; gap: 12px; padding: 15px; border: 1px dashed var(--ink-2); border-radius: 9px; background: var(--surface-2); }
+.mt-dropzone { display: flex; align-items: center; justify-content: space-between; gap: 12px; padding: 15px; border: 1px dashed var(--axis); border-radius: var(--radius); background: var(--research-tint); }
 .mt-dropzone > div { display: grid; gap: 3px; }
 .mt-dropzone > .mt-dropzone-actions { display: flex; align-items: center; gap: 8px; }
 .mt-dropzone small { color: var(--muted); }
@@ -119,7 +119,7 @@
 .mt-workbench-head { display: flex; justify-content: space-between; gap: 20px; padding: 18px 20px 12px; border-bottom: 1px solid var(--grid); }
 .mt-workbench-head h3 { margin: 2px 0 5px; font-size: 22.5px; }
 .mt-workbench-head p { margin: 0; }
-.mt-eyebrow { color: var(--kalshi); font-size: 12.5px; font-weight: 800; letter-spacing: .08em; text-transform: uppercase; }
+.mt-eyebrow { color: var(--accent); font-size: 12.5px; font-weight: 750; letter-spacing: .08em; text-transform: uppercase; }
 .mt-workbench-count { display: grid; align-content: center; text-align: right; font-size: 31.5px; font-variant-numeric: tabular-nums; }
 .mt-workbench-count small { color: var(--muted); font-size: 12.5px; font-weight: 500; }
 .mt-workbench-tools { display: flex; justify-content: space-between; gap: 10px; padding: 10px 14px; background: var(--surface-2); }
@@ -200,8 +200,17 @@
 .mt-pdf { margin-top: 10px; }
 
 /* ── Phase 2 layout: tabs, headline, funnel, backtest, method (Nov 27) ── */
-.mt-tabs { border-bottom: 1px solid var(--border); margin-top: -4px; }
+.mt-tabs {
+  position: sticky; top: var(--masthead-height); z-index: 12;
+  border: 1px solid var(--border); border-radius: var(--radius); background: var(--surface);
+}
 .mt-tabs .count { background: var(--surface-2); border: 1px solid var(--warn); border-radius: 999px; padding: 0 6px; color: var(--ink); }
+@media (max-width: 650px) {
+  .mt .mt-tabs { display: grid; grid-template-columns: repeat(3, minmax(0, 1fr)); gap: 0; overflow: hidden; }
+  .mt .mt-tabs .tab { min-height: 42px; padding: 6px 4px; white-space: normal; line-height: 1.25; }
+  .mt-tabs .count { display: block; width: fit-content; max-width: 100%; margin: 3px auto 0; font-size: 11px; }
+  .mt-dropzone > .mt-dropzone-actions { flex-wrap: wrap; }
+}
 .mt-headline { display: grid; gap: 10px; background: var(--surface); border: 1px solid var(--border); border-radius: var(--radius); padding: 16px; }
 .mt-headline > p { margin: 0; }
 .mt-kpis { display: grid; grid-template-columns: repeat(auto-fit, minmax(170px, 1fr)); gap: 10px; }
