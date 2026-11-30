@@ -1,6 +1,6 @@
 import { useEffect, useRef, useState } from "react";
 import { DEFAULT_THRESHOLDS } from "../../lib/audit";
-import { DEFAULT_RULES, runStage1, type Publication, type StrikeLeg } from "../../lib/backtest";
+import { DEFAULT_RULES, runStage1, valueAtDecision, type Publication, type StrikeLeg } from "../../lib/backtest";
 import { byPeriod, byVolume, perQuarter, summarize, type Summary } from "../../lib/breakouts";
 import { loadBook } from "../../lib/books";
 import { loadMeta } from "../../lib/contracts";
@@ -97,7 +97,8 @@ export async function gatherReport({ res, method, excluded, funnel, likely, susp
     const settled = variants.map((v, i) => [v, i] as const).filter(([v]) => v.settled > 0 && v.roi !== null);
     const best = settled.sort(([a], [b]) => b.roi! - a.roi! || b.pnl - a.pnl)[0]?.[1] ?? -1;
     const standard = BANDS.flatMap(([lo, hi]) => USES.map(([use]) => lo === DEFAULT_RULES.minPx && hi === DEFAULT_RULES.maxPx && use === DEFAULT_RULES.use)).indexOf(true);
-    backtest = { budget: DEFAULT_RULES.budget, feeRate: DEFAULT_RULES.feeRate, maxBookAgeHours: DEFAULT_RULES.maxBookAgeHours, variants, best, standard: Math.max(0, standard) };
+    backtest = { budget: DEFAULT_RULES.budget, feeRate: DEFAULT_RULES.feeRate, maxBookAgeHours: DEFAULT_RULES.maxBookAgeHours, variants, best, standard: Math.max(0, standard),
+      value: valueAtDecision(runStage1(pubs, DEFAULT_RULES).results) };
   }
 
   const steps = [

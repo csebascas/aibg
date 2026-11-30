@@ -4,6 +4,7 @@
 // the person downloads them. Colors are the light-theme values of the tokens in src/styles.css.
 
 import { PDFDocument, StandardFonts, rgb, type PDFFont, type PDFPage } from "pdf-lib";
+import type { ValueAtDecision } from "./backtest";
 
 export interface ReportGroup {
   label: string; sub?: string;
@@ -58,6 +59,8 @@ export interface ReportSummary {
     best: number;
     /** Index of the agreed default rules. */
     standard: number;
+    /** Value at decision time under the default rules (the Backtest tab's card): middle price vs payout, per decision. */
+    value?: ValueAtDecision;
   };
   /** Appendix: one row per scored contract-quarter. */
   rows: { label: string; updates: number; mErr: number; kErr: number }[];
@@ -92,6 +95,8 @@ const pct = (v: number | null | undefined, d = 1) => (v === null || v === undefi
 const pts = (v: number) => `${(Math.abs(v) * 100).toFixed(1)}`;
 const usd = (v: number) => `${v < 0 ? "-" : ""}$${Math.abs(v).toLocaleString("en-US", { maximumFractionDigits: 0 })}`;
 const signedUsd = (v: number) => `${v > 0 ? "+" : ""}${usd(v)}`;
+const cents = (v: number | null, signed = false) => (v === null ? "-" : `${signed && v > 0 ? "+" : v < 0 ? "-" : ""}${Math.abs(v).toFixed(1)}¢`);
+const payout = (e: { avgMid: number | null; avgEdge: number | null }) => (e.avgMid === null || e.avgEdge === null ? null : e.avgMid + e.avgEdge);
 const pTxt = (p: number | null) => (p === null ? "p = -" : p < 0.001 ? "p < 0.001" : `p = ${p.toFixed(3)}`);
 const luck = (p: number | null) => (p === null ? "not enough data for a test" : p < 0.05 ? "unlikely to be luck" : "could still be luck");
 const day = (t: number) => new Date(t * 1000).toISOString().slice(0, 10);
@@ -399,12 +404,14 @@ export async function buildReportPdf(s: ReportSummary): Promise<Uint8Array> {
     if (a.side.n) bullet(`When M Science and Kalshi disagreed, the reported number landed on M Science's side **${pct(a.side.hits / a.side.n, 0)}** of the time (${a.side.hits} of ${a.side.n}; a coin flip is 50%; ${pTxt(a.side.p)}, ${luck(a.side.p)}).`);
     if (best && bt) bullet(`The best of ${bt.variants.length} backtest variants (**${best.label}**) made **${signedUsd(best.pnl)}**, a **${pct(best.roi)}** return on the money spent. The agreed default rules made ${signedUsd(bt.variants[bt.standard].pnl)} (${pct(bt.variants[bt.standard].roi)}).`);
     else bullet("No backtest bets have settled yet, so there is no trading result.");
+    const vd = bt?.value;
+    if (vd?.n) bullet(`At the moment M Science published, the side its estimate pointed to was priced at **${cents(vd.avgMid)}** on average and paid out ${cents(payout(vd))}: **${cents(vd.avgEdge, true)} of value per $1 contract** before fees (${plural(vd.n, "decision")}, default rules).`);
     if (s.excluded.quarters) bullet(`${plural(s.excluded.quarters, "contract-quarter")} (${plural(s.excluded.estimates, "estimate")}) ${s.excluded.quarters === 1 ? "was" : "were"} left out by hand and ${s.excluded.quarters === 1 ? "is" : "are"} not in any number in this report.`);
   } else {
     para("No estimate has both a Kalshi link and a reported number yet, so nothing can be scored. The coverage section below shows where the matching stands.");
   }
   para(hint
-    ? `**Sample size:** ${plural(a.quarters, "contract-quarter")}. Under ${HINT_N}, read these results as a hint, not a result: one more quarter can flip them.`
+    ? `**Sample size:** ${plural(a.quarters, "contract-quarter")}. Under ${HINT_N}, a hint, not a result: one more quarter can flip it.`
     : `**Sample size:** ${plural(a.quarters, "contract-quarter")}, enough for the tests to mean something, though results can still change as more quarters report.`,
   { font: I, size: 10.5, color: hint ? C.bad : C.ink2, gap: 4 });
 
@@ -470,6 +477,21 @@ export async function buildReportPdf(s: ReportSummary): Promise<Uint8Array> {
         { t: pct(v.roi), bold: i === bt.best },
       ]));
     para(`"Return" is profit divided by the money spent, fees included. Picking the best of ${bt.variants.length} variants after the fact flatters it; the agreed default is ${bt.variants[bt.standard].label}.`, { size: 10, color: C.ink2 });
+    const v = bt.value;
+    if (v) {
+      heading("How much value was there at the moment of each decision?", 2, 170);
+      if (!v.n) para("No decision had both a buy and a sell offer in the order book at that moment, so the market's middle price cannot be read.");
+      else {
+        para(`Under the default rules (${bt.variants[bt.standard].label}), every strike where the rules would buy counts once, however much money went into it. For each one we take the market's middle price at that moment (halfway between the best offer to buy and the best offer to sell) for the side M Science pointed to, and compare it with what the contract paid at the end: 100¢ if that side won, 0¢ if it lost. This is the value on the table at the market's own price, not the average price actually paid.`);
+        y -= 3;
+        const rowsV = [["All decisions", v], ["Bought YES", v.yes], ["Bought NO", v.no]] as const;
+        table([{ head: "Side", w: 130 }, { head: "Decisions", w: 80, align: "r" }, { head: "Average price", w: 95, align: "r" }, { head: "Average payout", w: 95, align: "r" }, { head: "Average value", w: CW - 400, align: "r" }],
+          rowsV.map(([k, e]) => [{ t: k, bold: e === v }, String(e.n), cents(e.avgMid), cents(payout(e)),
+            { t: cents(e.avgEdge, true), color: (e.avgEdge ?? 0) > 0 ? C.goodInk : (e.avgEdge ?? 0) < 0 ? C.bad : C.ink, bold: e === v }]));
+        para(`Median value per decision: ${cents(v.medianEdge, true)}. Decisions where the payout beat the price: ${pct(v.positiveShare, 0)}.${v.noMid ? ` ${plural(v.noMid, "decision")} skipped because the book had no buy or no sell offer.` : ""} For contrast, the trades actually made ${cents(v.capturedPerContract, true)} per contract bought, after paying the asking price and fees.`, { size: 10.5 });
+        para("value = payout (100¢ or 0¢) - middle price of the side bought. Middle price = (best YES bid + best YES ask) / 2; for NO, 100¢ minus that.", { size: 10, color: C.ink2 });
+      }
+    }
     if (best) {
       figure(200, `Backtest profit over time for the best variant (${best.label}). Each marker is one bet, placed on the day Kalshi settled it; the line adds them up.`, (x, top, w, h) => curve(x, top, w, h, best.curve));
       const sk = best.skipped;

@@ -31,7 +31,8 @@ const summary = (n: number): ReportSummary => ({
     byVolume: [{ label: "Low volume", sub: "1–10 contracts", n: 3, mErr: 0.03, kErr: 0.09, mCloser: 1 }, { label: "Middle", n: 3, mErr: 0.04, kErr: 0.05, mCloser: 0.67 }, { label: "High volume", n: 4, mErr: 0.02, kErr: 0.02, mCloser: 0.5 }],
     diffs: Array.from({ length: n }, (_, i) => ((i % 9) - 5) / 100),
   },
-  backtest: { budget: 1000, feeRate: 0.07, maxBookAgeHours: 24, variants: [variant("10–90¢, every estimate", 310), variant("20–80¢, every estimate", 120)], best: 0, standard: 0 },
+  backtest: { budget: 1000, feeRate: 0.07, maxBookAgeHours: 24, variants: [variant("10–90¢, every estimate", 310), variant("20–80¢, every estimate", 120)], best: 0, standard: 0,
+    value: { n: 2, avgEdge: -5, avgMid: 55, medianEdge: -5, positiveShare: 0.5, noMid: 1, yes: { n: 2, avgEdge: -5, avgMid: 55 }, no: { n: 0, avgEdge: null, avgMid: null }, capturedPerContract: -8.2 } },
   rows: rows(n),
 });
 
@@ -45,6 +46,10 @@ ok(doc.getTitle() === "M Science estimates vs Kalshi prediction markets", "docum
 
 const big = await PDFDocument.load(await buildReportPdf(summary(200)));
 ok(big.getPageCount() >= pagesSmall + 3, `a 200-row appendix spills onto more pages (${big.getPageCount()} vs ${pagesSmall})`);
+
+// a backtest whose decisions all lacked a two-sided book still builds
+const noMid = summary(5);
+await buildReportPdf({ ...noMid, backtest: { ...noMid.backtest!, value: { ...noMid.backtest!.value!, n: 0, avgEdge: null, avgMid: null, medianEdge: null, positiveShare: null, noMid: 4 } } });
 
 // nothing scored and no backtest still builds
 const empty = await buildReportPdf({ ...summary(0), backtest: null, rows: [], accuracy: { ...summary(0).accuracy, quarters: 0, mMedian: null, kMedian: null, diffs: [] } });
