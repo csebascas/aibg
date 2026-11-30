@@ -16,7 +16,7 @@ const csp = [
   "img-src 'self' data:",
   "connect-src 'self' ws://127.0.0.1:* ws://localhost:*",
   "form-action 'none'",
-  "frame-src 'none'",
+  "frame-src blob:", // the Report tab's PDF preview: a local blob: URL made in this page, nothing leaves the machine
   "object-src 'none'",
   "base-uri 'none'",
 ].join("; ");

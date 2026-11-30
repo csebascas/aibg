@@ -1,0 +1,8 @@
+/* Report tab: build / download controls and the browser's own PDF viewer. */
+.mt-report > p { max-width: 820px; }
+.mt-report-bar { display: flex; flex-wrap: wrap; align-items: center; gap: 8px 10px; margin: 12px 0; }
+.mt-report-dl { text-decoration: none; display: inline-block; }
+.mt-report-frame {
+  display: block; width: 100%; height: min(85vh, 1100px); min-height: 480px;
+  border: 1px solid var(--border); border-radius: var(--radius); background: var(--surface-2);
+}

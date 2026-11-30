@@ -9,6 +9,7 @@ import { LinkReview, suspectKeys, useLinkChecks } from "./LinkReview";
 import { Method } from "./Method";
 import { ContractQuarterDetail } from "./ContractQuarterDetail";
 import { ContractWorkbench } from "./ContractWorkbench";
+import { Report } from "./Report";
 import { Results, type KMethod, type Split } from "./Results";
 import { Upload } from "./Upload";
 import "./match.css";
@@ -127,6 +128,7 @@ export function MatchPage() {
       {baseline && <p className="muted">Reference list from the PM review: {baseline.approvedMappings} of {baseline.expectedContractQuarters} contract-quarters have an approved Kalshi event.</p>}
     </> : needFile)}
     {tab === "backtest" && (res ? <Backtest res={res} excluded={excludedKeys} /> : needFile)}
+    {tab === "report" && (res ? <Report res={res} method={method} excluded={excludedKeys} funnel={funnel} likely={likely} suspects={suspectsIn.length} /> : needFile)}
     {tab === "method" && <Method />}
   </div>;
 }
@@ -136,6 +138,7 @@ const TABS = [
   { id: "contracts", label: "Contracts" },
   { id: "matching", label: "Matching" },
   { id: "backtest", label: "Backtest" },
+  { id: "report", label: "Report" },
   { id: "method", label: "How it’s calculated" },
 ] as const;
 type Tab = typeof TABS[number]["id"];

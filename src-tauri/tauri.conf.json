@@ -11,7 +11,7 @@
   },
   "app": {
     "windows": [{ "title": "Match & Test", "width": 1280, "height": 900, "minWidth": 960, "minHeight": 680 }],
-    "security": { "csp": "default-src 'self'; connect-src 'self' http://127.0.0.1:* ws://127.0.0.1:*; style-src 'self' 'unsafe-inline'; img-src 'self' data:" }
+    "security": { "csp": "default-src 'self'; connect-src 'self' http://127.0.0.1:* ws://127.0.0.1:*; style-src 'self' 'unsafe-inline'; img-src 'self' data:; frame-src blob:" }
   },
   "bundle": { "active": true, "targets": ["dmg"], "icon": [] }
 }
