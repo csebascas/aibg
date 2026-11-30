@@ -147,6 +147,8 @@ Order books: Predexon `/v2/kalshi/orderbooks-subcent`, pulled by `scripts/fetch_
 5. Fee per fill = ceil-to-cent(0.07 × contracts × P × (1 − P)). Hold to settlement; $1 per winning contract. Kalshi's own market result, else reported number > strike.
 6. Every estimate trades with fresh money by default (first / latest per quarter selectable). Our own buys do not deplete later books.
 
+7. **Value at decision time** (`valueAtDecision`): for every strike where the rules would buy (side chosen, book at most 24 h old, an ask inside the band, result known), price = midpoint of best bid and best ask in that snapshot, in cents of the side chosen (NO = 100 − YES mid); payout = 100¢ if that side won, else 0¢; value = payout − price. Each decision counts once (no weighting by quantity or dollars, and independent of whether the budget reached it). Decisions whose snapshot lacks a bid or an ask are skipped and counted. Shown: count, mean, median, share above 0, mean price, YES/NO split, and for contrast profit ÷ contracts actually bought.
+
 Not implemented: the deck's 2σ hard stop (σ undefined), Stage 2 (trust weight w, ¼ Kelly), rebalancing.
 
 ## 8. Public Kalshi data (`scripts/`)
@@ -205,3 +207,4 @@ Tick these off and write the answer next to them. Until the first one is answere
 | 2026-11-27 | Full-year (Q0) matching end to end; `COUNT (#)` and `Cents` units; scale borrowed from series siblings; discovery gap found: 57 Kalshi series with events for M Science companies were never stored (mostly yearly KPI series, plus a new-members series and three revenue series) and were pulled | Deep dive: thousands of full-year rows were rejected at ingest; an approved customer-count link never scored because "COUNT (#)" was not a known unit; discovery only searched the Financials category |
 | 2026-11-28 | `book.json` (Kalshi order books) added to the R2 sync allow-list, validated as a Predexon order-book file | Oscar's OK: one ~400 MB upload instead of a day-long pull per teammate. Predexon's terms are silent on team sharing; asking them |
 | 2026-11-28 | Downloaded the 57 missing series; contract list 476 → 559 events (95 yearly). Conflict words added: new / adds (flow vs level), revenue / sales / bookings (money vs count) | Kalshi "new members" (a flow) was suggested for a total-members metric, and a passenger-revenue metric for Kalshi "passengers" |
+| 2026-11-30 | Backtest tab: value at decision time (mid price vs where the contract resolved, per decision) | Oscar: show how much value there usually is at M Science estimate time, not the average price paid |

@@ -217,6 +217,9 @@
 .mt-bt-controls { display: flex; flex-wrap: wrap; gap: 12px 20px; margin-top: 8px; }
 .mt-bt-controls label { display: grid; gap: 4px; font-size: 12.5px; color: var(--ink-2); }
 .mt-bt-controls input { width: 110px; }
+.mt-value .mt-kpis { margin: 8px 0; }
+.mt-value .pos { color: var(--good); }
+.mt-value .neg { color: var(--bad); }
 .mt-skip { margin: 0; padding-left: 18px; color: var(--ink-2); font-size: 13px; }
 .mt-legs { padding: 4px 0 8px; }
 .mt-curve svg { width: 100%; height: auto; display: block; }

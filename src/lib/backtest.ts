@@ -50,6 +50,8 @@ export interface LegResult {
   bookAgeHours: number | null; bestAsk: number | null;
   contracts: number; cost: number; fee: number;
   won: boolean | null; resultFrom: "kalshi" | "reported" | null;
+  /** Midpoint of best bid and best ask at the decision snapshot, in cents of the chosen side (NO = 100 - YES mid). Null if either side of the book is empty. */
+  mid: number | null;
 }
 export type PubStatus = "traded" | "before_history" | "no_book" | "nothing_in_band" | "unsettled";
 export interface PubResult {
@@ -95,7 +97,7 @@ export function tradePublication(pub: Publication, r: Stage1Rules): PubResult {
   const pool: Pool[] = [];
   const legs: LegResult[] = pub.legs.map((leg, i) => {
     const side = sideFor(pub.M, leg.strike);
-    const base: LegResult = { marketTicker: leg.marketTicker, strike: leg.strike, side, note: null, bookAgeHours: null, bestAsk: null, contracts: 0, cost: 0, fee: 0, won: null, resultFrom: null };
+    const base: LegResult = { marketTicker: leg.marketTicker, strike: leg.strike, side, note: null, bookAgeHours: null, bestAsk: null, contracts: 0, cost: 0, fee: 0, won: null, resultFrom: null, mid: null };
     if (!side) return { ...base, note: "Estimate equals the strike" };
     if (!leg.book) return { ...base, note: "No order book pulled" };
     const at = bookAt(leg.book, pub.T);
@@ -103,6 +105,8 @@ export function tradePublication(pub: Publication, r: Stage1Rules): PubResult {
     const age = at.ageSec / 3600;
     if (age > r.maxBookAgeHours) return { ...base, bookAgeHours: age, note: `Book older than ${r.maxBookAgeHours} h` };
     const asks = asksFor(at.book, side);
+    const bb = at.book.bidPx[0], ba = at.book.askPx[0];
+    if (bb !== undefined && ba !== undefined) base.mid = side === "YES" ? (bb + ba) / 2 : 100 - (bb + ba) / 2;
     const inBand = asks.filter((l) => l.px > r.minPx && l.px < r.maxPx);
     for (const l of inBand) pool.push({ leg: i, side, px: l.px, sz: Math.floor(l.sz) });
     return { ...base, bookAgeHours: age, bestAsk: asks[0]?.px ?? null, note: !asks.length ? "No sellers" : !inBand.length ? `All asks outside ${r.minPx}-${r.maxPx}¢` : null };
@@ -177,5 +181,44 @@ export function runStage1(pubs: Publication[], r: Stage1Rules): { results: PubRe
       profitable: settled.filter((x) => x.pnl! > 0).length, losing: settled.filter((x) => x.pnl! < 0).length,
       contractHitRate: contracts ? settled.reduce((s, x) => s + x.legs.reduce((a, l) => a + (l.won ? l.contracts : 0), 0), 0) / contracts : null,
     },
+  };
+}
+
+export interface EdgeStats { n: number; avgEdge: number | null; avgMid: number | null }
+export interface ValueAtDecision extends EdgeStats {
+  medianEdge: number | null; positiveShare: number | null;
+  /** Decisions dropped because the snapshot had no bid or no ask (no midpoint). */
+  noMid: number;
+  yes: EdgeStats; no: EdgeStats;
+  /** Net profit per contract actually bought (after fills and fees), in cents: the contrast to avgEdge. */
+  capturedPerContract: number | null;
+}
+
+/**
+ * Value at decision time. A decision = a strike leg where the rules would act: a side is chosen, a fresh book exists and
+ * has an ask inside the price band (note === null), and the strike's result is known. Counted once each, whether or not
+ * the budget reached it. Edge = resolved (100 or 0 cents) - midpoint of the chosen side, in cents per $1 contract.
+ */
+export function valueAtDecision(results: PubResult[]): ValueAtDecision {
+  const rows: { side: "YES" | "NO"; mid: number; edge: number }[] = [];
+  let noMid = 0;
+  for (const x of results) x.legs.forEach((l, i) => {
+    if (l.note !== null || !l.side) return;
+    const res = resultOf(x.pub.legs[i], x.pub.A);
+    if (res.yes === null) return;
+    if (l.mid === null) { noMid++; return; }
+    rows.push({ side: l.side, mid: l.mid, edge: ((l.side === "YES") === res.yes ? 100 : 0) - l.mid });
+  });
+  const avg = (a: number[]) => (a.length ? a.reduce((s, v) => s + v, 0) / a.length : null);
+  const stats = (r: typeof rows): EdgeStats => ({ n: r.length, avgEdge: avg(r.map((v) => v.edge)), avgMid: avg(r.map((v) => v.mid)) });
+  const e = rows.map((v) => v.edge).sort((a, b) => a - b), h = e.length >> 1;
+  const traded = results.filter((x) => x.status === "traded");
+  const contracts = traded.reduce((s, x) => s + x.contracts, 0);
+  return {
+    ...stats(rows), noMid,
+    medianEdge: e.length ? (e.length % 2 ? e[h] : (e[h - 1] + e[h]) / 2) : null,
+    positiveShare: e.length ? e.filter((v) => v > 0).length / e.length : null,
+    yes: stats(rows.filter((v) => v.side === "YES")), no: stats(rows.filter((v) => v.side === "NO")),
+    capturedPerContract: contracts ? (traded.reduce((s, x) => s + x.pnl!, 0) / contracts) * 100 : null,
   };
 }

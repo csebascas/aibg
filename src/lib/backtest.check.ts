@@ -1,6 +1,6 @@
 // Self-check for lib/books.ts + lib/backtest.ts (synthetic numbers only).
 import { asksFor, bookAt, parseBookFile } from "./books";
-import { choosePublications, DEFAULT_RULES, kalshiFee, runStage1, sideFor, tradePublication, type Publication } from "./backtest";
+import { choosePublications, DEFAULT_RULES, kalshiFee, runStage1, sideFor, tradePublication, valueAtDecision, type Publication } from "./backtest";
 
 const ok = (c: boolean, what: string) => { if (!c) throw new Error(`FAIL: ${what}`); };
 const near = (a: number | null, b: number, what: string) => ok(a !== null && Math.abs(a - b) < 1e-6, `${what}: got ${a}, want ${b}`);
@@ -64,5 +64,20 @@ const run = runStage1([pub, p2], { ...DEFAULT_RULES, budget: 100 });
 ok(run.summary.settled === 2 && run.curve.length === 2, "two settled trades on the curve");
 near(run.curve[1].cum, run.results[0].pnl! + run.results[1].pnl!, "curve is cumulative");
 near(run.summary.pnl, run.summary.payout - run.summary.cost - run.summary.fees, "pnl = payout - cost - fees");
+
+// ── value at decision time: hand-computed ──
+// Mids 40c (YES, wins) and 70c (YES, loses) -> edges +60 and -70 -> average -5. Third leg (NO) has bids but no YES ask, so no midpoint: skipped, counted.
+const vp: Publication = { key: "V", display: "V", eventTicker: "V", T: T0, M: 500, A: null, settleTs: T0 + 86400, legs: [
+  { marketTicker: "V1", strike: 400, outcome: "yes", book: file([39], [100], [41], [100]) },
+  { marketTicker: "V2", strike: 450, outcome: "no", book: file([69], [100], [71], [100]) },
+  { marketTicker: "V3", strike: 520, outcome: "no", book: file([50], [100], [], []) },
+] };
+const vd = valueAtDecision([tradePublication(vp, DEFAULT_RULES)]);
+ok(vd.n === 2 && vd.noMid === 1, "two decisions, one-sided book skipped and counted");
+near(vd.avgEdge, -5, "average edge"); near(vd.medianEdge, -5, "median edge"); near(vd.positiveShare, 0.5, "share positive");
+near(vd.avgMid, 55, "average mid"); ok(vd.yes.n === 2 && vd.no.n === 0 && vd.no.avgEdge === null, "YES/NO split");
+// NO side: YES mid 30 -> NO mid 70; NO wins -> edge +30.
+const vn = valueAtDecision([tradePublication({ ...vp, M: 100, legs: [{ marketTicker: "N", strike: 200, outcome: "no", book: file([29], [100], [31], [100]) }] }, DEFAULT_RULES)]);
+near(vn.no.avgMid, 70, "NO mid = 100 - YES mid"); near(vn.avgEdge, 30, "NO edge");
 
 console.log("backtest.check: all passed");

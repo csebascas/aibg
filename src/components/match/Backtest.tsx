@@ -1,5 +1,5 @@
 import { Fragment, useEffect, useMemo, useState } from "react";
-import { DEFAULT_RULES, runStage1, type CurvePoint, type Publication, type PubResult, type Stage1Rules, type StrikeLeg } from "../../lib/backtest";
+import { DEFAULT_RULES, runStage1, valueAtDecision, type CurvePoint, type Publication, type PubResult, type Stage1Rules, type StrikeLeg } from "../../lib/backtest";
 import { BOOK_HISTORY_START, loadBook } from "../../lib/books";
 import { loadMeta } from "../../lib/contracts";
 import { strikeFor, type IndexRow } from "../../lib/matchIndex";
@@ -54,7 +54,9 @@ export function Backtest({ res, excluded }: { res: PipelineResult; excluded: Set
     return [...new Set(pubs.filter((p) => p.T >= BOOK_HISTORY_START && p.legs.length && p.legs.every((l) => !l.book)).map((p) => p.eventTicker))].sort();
   }, [pubs]);
 
-  if (!pubs || !run) return <section className="card card-pad"><h3>Backtest</h3><p className="muted">Loading order books…</p></section>;
+  const vd = useMemo(() => (run ? valueAtDecision(run.results) : null), [run]);
+
+  if (!pubs || !run || !vd) return <section className="card card-pad"><h3>Backtest</h3><p className="muted">Loading order books…</p></section>;
   const s = run.summary;
   const set = (patch: Partial<Stage1Rules>) => setRules((r) => ({ ...r, ...patch }));
 
@@ -79,6 +81,8 @@ export function Backtest({ res, excluded }: { res: PipelineResult; excluded: Set
       <div className="mt-kpi"><span>Contracts that paid $1</span><b>{pctTxt(s.contractHitRate, 0)}</b><small>of every contract bought</small></div>
       <div className="mt-kpi"><span>Fees paid</span><b>{usd(s.fees)}</b><small>Kalshi taker fee</small></div>
     </div>
+
+    <ValueCard vd={vd} />
 
     <div className="card card-pad">
       <h4 style={{ marginTop: 0 }}>Profit over time</h4>
@@ -118,6 +122,30 @@ export function Backtest({ res, excluded }: { res: PipelineResult; excluded: Set
       <p className="muted">Click a row to see each strike: the side bought, the price paid and whether it paid out.</p>
     </div>
   </section>;
+}
+
+const cents = (v: number | null, signed = false) => (v === null ? "–" : `${signed && v > 0 ? "+" : v < 0 ? "−" : ""}${Math.abs(v).toFixed(1)}¢`);
+
+function ValueCard({ vd }: { vd: ReturnType<typeof valueAtDecision> }) {
+  const paid = vd.avgMid === null || vd.avgEdge === null ? null : vd.avgMid + vd.avgEdge;
+  return <div className="card card-pad mt-value">
+    <h4 style={{ marginTop: 0 }}>How much value was there at decision time?</h4>
+    {vd.n === 0 ? <p className="muted">No settled decisions with a two-sided order book yet.</p> : <>
+      <p>At the moment M Science published, the side its estimate pointed to was priced at <b>{cents(vd.avgMid)}</b> on average (the middle of the best buy and sell offers) and paid out <b>{cents(paid)}</b>: <b className={vd.avgEdge! >= 0 ? "pos" : "neg"}>{cents(vd.avgEdge, true)}</b> of value per $1 contract, before fees. Each decision counts once, however much money was spent on it.</p>
+      <div className="mt-kpis">
+        <div className="mt-kpi"><span>Decisions</span><b>{vd.n}</b><small>{vd.noMid} skipped: no buy or no sell offer in the book</small></div>
+        <div className="mt-kpi"><span>Average value</span><b className={vd.avgEdge! >= 0 ? "pos" : "neg"}>{cents(vd.avgEdge, true)}</b><small>average of (payout − price)</small></div>
+        <div className="mt-kpi"><span>Median value</span><b>{cents(vd.medianEdge, true)}</b><small>the typical decision</small></div>
+        <div className="mt-kpi"><span>Decisions with value</span><b>{pctTxt(vd.positiveShare, 0)}</b><small>payout above the price</small></div>
+        <div className="mt-kpi"><span>Average price</span><b>{cents(vd.avgMid)}</b><small>middle of the book, side bought</small></div>
+      </div>
+      <table className="mt-table"><thead><tr><th>Side</th><th className="num">Decisions</th><th className="num">Average price</th><th className="num">Average value</th></tr></thead>
+        <tbody>{([["YES", vd.yes], ["NO", vd.no]] as const).map(([k, e]) => <tr key={k}><td>{k}</td><td className="num">{e.n}</td><td className="num">{cents(e.avgMid)}</td><td className="num">{cents(e.avgEdge, true)}</td></tr>)}</tbody></table>
+      <p className="muted">Contrast, after real fills and fees: the trades above actually made <b>{cents(vd.capturedPerContract, true)}</b> per contract bought (profit ÷ contracts). Fills pay the asking price, not the middle, and fees come off.</p>
+      <p className="muted">A decision is a strike where the rules would buy: the estimate is not equal to the strike, a book at most {DEFAULT_RULES.maxBookAgeHours} h old exists, something is for sale inside the price band, and the strike has settled.</p>
+      <span className="mt-eq">price = (best YES bid + best YES ask) ÷ 2, for NO: 100 − that{"\n"}payout = 100¢ if the side bought won, else 0¢{"\n"}value = payout − price (average, median, share above 0 over all decisions)</span>
+    </>}
+  </div>;
 }
 
 const STATUS_WORD: Record<PubResult["status"], string> = { traded: "", before_history: "before Jan 2026", no_book: "no book", nothing_in_band: "nothing in band", unsettled: "not settled" };
