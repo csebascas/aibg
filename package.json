@@ -10,8 +10,10 @@
     "build": "tsc -b && vite build",
     "preview": "vite preview --host 127.0.0.1",
     "typecheck": "tsc -b --noEmit",
+    "check:research": "esbuild scripts/check_study_report.ts --bundle --platform=node --format=esm --loader:.css=empty --outfile=node_modules/.cache/check-study-report.mjs --log-level=warning && node node_modules/.cache/check-study-report.mjs",
     "check:keys": "for f in keys audit reviewInfo ingest mkTests distribution prices select kEstimate pipeline backtest linkCheck report; do esbuild src/lib/$f.check.ts --bundle --platform=node --format=esm --log-level=warning | node --input-type=module || exit 1; done",
     "check:idx": "esbuild scripts/idx_plugin.check.ts --bundle --platform=node --format=esm --log-level=warning | node --input-type=module",
+    "check:distribution": "node scripts/distribution_assets.check.mjs",
     "check:estimates": "for f in estimates estimateStats; do esbuild src/lib/$f.check.ts --bundle --platform=node --format=esm --log-level=warning | node --input-type=module || exit 1; done",
     "match:report": "esbuild scripts/match_report.ts --bundle --platform=node --format=esm --log-level=warning --outfile=node_modules/.cache/match_report.mjs && node node_modules/.cache/match_report.mjs"
   },

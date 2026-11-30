@@ -1,102 +1,92 @@
 import { Fragment, useEffect, useMemo, useState } from "react";
-import { DEFAULT_RULES, runStage1, valueAtDecision, type CurvePoint, type Publication, type PubResult, type Stage1Rules, type StrikeLeg } from "../../lib/backtest";
-import { BOOK_HISTORY_START, loadBook } from "../../lib/books";
-import { loadMeta } from "../../lib/contracts";
-import { strikeFor, type IndexRow } from "../../lib/matchIndex";
+import { DEFAULT_RULES, PUB_STATUS_LABEL, runStage1, valueAtDecision, type CurvePoint, type Publication, type PubResult, type Stage1Rules } from "../../lib/backtest";
 import type { PipelineResult } from "../../lib/pipeline";
-import { asOfFor } from "../../lib/prices";
+import { loadPublications } from "../../lib/publications";
 import { CodeLine, compact, pctTxt } from "./shared";
 
-// Stage 1 case study: "a trader who bet everything on M Science every time". Uses the historical Kalshi order
-// book at each publication time. All in this tab's memory; the books are public files on this machine.
-
-const usd = (v: number | null | undefined) => (v === null || v === undefined ? "–" : `${v < 0 ? "−" : ""}$${Math.abs(v).toLocaleString("en-US", { maximumFractionDigits: 0 })}`);
+const usd = (v: number | null) => (v === null ? "–" : `${v < 0 ? "−" : ""}$${Math.abs(v).toLocaleString("en-US", { maximumFractionDigits: 2 })}`);
 const day = (t: number) => new Date(t * 1000).toISOString().slice(0, 10);
-const idOf = (path: string) => path.split("/").pop()!;
-
-async function legsFor(ev: IndexRow): Promise<StrikeLeg[]> {
-  const legs = await Promise.all(ev.r2Paths.map(async (path, i) => {
-    const id = idOf(path);
-    const meta = await loadMeta("kalshi", id).catch(() => null);
-    const strike = strikeFor(ev, meta?.strike, i);
-    if (strike === undefined || strike === null) return null;
-    return { marketTicker: id, strike, outcome: meta?.outcome ?? null, book: await loadBook(id) };
-  }));
-  return legs.filter((l): l is StrikeLeg => l !== null).sort((a, b) => a.strike - b.strike);
-}
 
 export function Backtest({ res, excluded }: { res: PipelineResult; excluded: Set<string> }) {
   const [rules, setRules] = useState<Stage1Rules>(DEFAULT_RULES);
+  const [budgetInput, setBudgetInput] = useState(String(DEFAULT_RULES.budget));
   const [pubs, setPubs] = useState<Publication[] | null>(null);
+  const [loadFailed, setLoadFailed] = useState(false);
   const [open, setOpen] = useState<number | null>(null);
 
   useEffect(() => {
     let live = true;
-    setPubs(null);
-    (async () => {
-      const cache = new Map<string, Promise<StrikeLeg[]>>();
-      const out: Publication[] = [];
-      for (const r of res.rows) {
-        if ((r.status !== "scored" && r.status !== "unreported") || !r.row || !r.event || excluded.has(r.key)) continue;
-        const ev = r.event;
-        if (!cache.has(ev.eventTicker)) cache.set(ev.eventTicker, legsFor(ev));
-        out.push({ key: r.key, display: r.keyDisplay, eventTicker: ev.eventTicker, T: asOfFor(r.row), M: r.row.M, A: r.row.A,
-          settleTs: ev.settlementTs ?? ev.closeTs, legs: await cache.get(ev.eventTicker)! });
-      }
-      if (live) setPubs(out);
-    })();
+    setPubs(null); setOpen(null); setLoadFailed(false);
+    void loadPublications(res, excluded).then((out) => { if (live) setPubs(out); })
+      .catch(() => { if (live) setLoadFailed(true); });
     return () => { live = false; };
   }, [res, excluded]);
 
   const run = useMemo(() => (pubs ? runStage1(pubs, rules) : null), [pubs, rules]);
   const needBooks = useMemo(() => {
-    if (!pubs) return [];
-    return [...new Set(pubs.filter((p) => p.T >= BOOK_HISTORY_START && p.legs.length && p.legs.every((l) => !l.book)).map((p) => p.eventTicker))].sort();
-  }, [pubs]);
+    return [...new Set(run?.results.filter(({ pub, status }) => status === "no_book" && pub.legs.length && pub.legs.every((l) => !l.book))
+      .map(({ pub }) => pub.eventTicker))].sort();
+  }, [run]);
 
   const vd = useMemo(() => (run ? valueAtDecision(run.results) : null), [run]);
 
-  if (!pubs || !run || !vd) return <section className="card card-pad"><h3>Backtest</h3><p className="muted">Loading order books…</p></section>;
+  if (!run || !vd) return <section className="card card-pad"><h3>Backtest</h3><p className="muted" role="status">
+    {loadFailed ? "The local order-book data could not be loaded." : "Loading local order books…"}
+  </p></section>;
   const s = run.summary;
   const set = (patch: Partial<Stage1Rules>) => setRules((r) => ({ ...r, ...patch }));
+  const isDefault = rules.budget === DEFAULT_RULES.budget && rules.minPx === DEFAULT_RULES.minPx
+    && rules.maxPx === DEFAULT_RULES.maxPx && rules.use === DEFAULT_RULES.use;
+  const skipCounts = Object.entries(s.skipped) as [keyof typeof s.skipped, number][];
 
   return <section className="mt-backtest" aria-labelledby="bt-title">
     <div className="card card-pad">
-      <h3 id="bt-title">Backtest: bet everything on M Science</h3>
-      <p>Every time M Science published, buy every Kalshi strike its number points to (above the strike: YES, below: NO), cheapest first, from the real order book at that moment. Hold to settlement. Fees included.</p>
+      <h3 id="bt-title">Backtest of the M Science trading rule</h3>
+      <p>The agreed default simulates every eligible publication with a fresh {usd(DEFAULT_RULES.budget)} budget, exclusive {DEFAULT_RULES.minPx}–{DEFAULT_RULES.maxPx}¢ price limits, a {DEFAULT_RULES.maxBookAgeHours}-hour order-book limit, and the {pctTxt(DEFAULT_RULES.feeRate, 0)} taker-fee multiplier.</p>
+      <p>A strike is the threshold named in a Kalshi contract. Buy YES when the published forecast exceeds it and NO when the forecast falls below it. Skip ties. Use the latest eligible snapshot, buy the cheapest offers first, and hold through resolution.</p>
+      <h4>Settings</h4>
+      <p className="muted">{isDefault ? "Showing the agreed default." : "Showing an alternative to the agreed default."} Change the budget, price limits, or publication timing to see how the simulation changes.</p>
       <div className="mt-bt-controls">
-        <label>Money per estimate <span className="mt-row"><b>$</b><input className="mt-in" type="number" min={10} step={100} value={rules.budget} onChange={(e) => set({ budget: Math.max(10, +e.target.value || 0) })} /></span></label>
-        <label>Only buy between
-          <span className="seg">{[[10, 90], [20, 80]].map(([lo, hi]) => <button key={lo} aria-pressed={rules.minPx === lo && rules.maxPx === hi} onClick={() => set({ minPx: lo, maxPx: hi })}>{lo}–{hi}¢</button>)}</span>
+        <label>Budget per publication in dollars
+          <input className="mt-in" type="number" min={10} step="0.01" value={budgetInput} onChange={(e) => {
+            const { value, valueAsNumber, validity } = e.currentTarget;
+            setBudgetInput(value);
+            if (validity.valid && Number.isFinite(valueAsNumber)) set({ budget: valueAsNumber });
+          }} onBlur={() => setBudgetInput(String(rules.budget))} />
         </label>
-        <label>Which estimates
-          <span className="seg">{(["every", "first", "latest"] as const).map((u) => <button key={u} aria-pressed={rules.use === u} onClick={() => set({ use: u })}>{u === "every" ? "Every one" : u === "first" ? "First per quarter" : "Latest per quarter"}</button>)}</span>
-        </label>
+        <div role="group" aria-labelledby="bt-band">
+          <div id="bt-band" className="muted">Exclusive price limits</div>
+          <span className="seg">{[[DEFAULT_RULES.minPx, DEFAULT_RULES.maxPx], [20, 80]].map(([lo, hi]) => <button type="button" key={lo} aria-pressed={rules.minPx === lo && rules.maxPx === hi} onClick={() => set({ minPx: lo, maxPx: hi })}>{lo}–{hi}¢</button>)}</span>
+        </div>
+        <div role="group" aria-labelledby="bt-publications">
+          <div id="bt-publications" className="muted">Eligible publications</div>
+          <span className="seg">{(["every", "first", "latest"] as const).map((u) => <button type="button" key={u} aria-pressed={rules.use === u} onClick={() => set({ use: u })}>{u === "every" ? "Every publication" : u === "first" ? "First per contract-quarter" : "Latest per contract-quarter"}</button>)}</span>
+        </div>
       </div>
     </div>
 
     <div className="mt-kpis">
-      <div className="mt-kpi lead"><span>Profit</span><b className={s.pnl > 0 ? "pos" : s.pnl < 0 ? "neg" : ""}>{usd(s.pnl)}</b><small>{s.settled} settled bets · {pctTxt(s.roi)} on {usd(s.cost + s.fees)} spent</small></div>
-      <div className="mt-kpi"><span>Bets that made money</span><b>{s.profitable} of {s.settled}</b><small>{s.losing} lost money</small></div>
-      <div className="mt-kpi"><span>Contracts that paid $1</span><b>{pctTxt(s.contractHitRate, 0)}</b><small>of every contract bought</small></div>
-      <div className="mt-kpi"><span>Fees paid</span><b>{usd(s.fees)}</b><small>Kalshi taker fee</small></div>
+      <div className="mt-kpi lead"><span>Simulated net profit</span><b className={s.pnl > 0 ? "pos" : s.pnl < 0 ? "neg" : ""}>{usd(s.settled ? s.pnl : null)}</b><small>{s.settled} estimates with resolved fills{s.settled > 0 && ` · ${pctTxt(s.roi)} return on ${usd(s.cost + s.fees)} spent`}</small></div>
+      <div className="mt-kpi"><span>Profitable publications</span><b>{s.settled ? `${s.profitable} of ${s.settled}` : "–"}</b><small>{s.losing} lost money</small></div>
+      <div className="mt-kpi"><span>Contracts that paid $1</span><b>{pctTxt(s.contractHitRate, 0)}</b><small>among publications with fully resolved fills</small></div>
+      <div className="mt-kpi"><span>Simulated fees</span><b>{usd(s.settled ? s.fees : null)}</b><small>for publications with fully resolved fills</small></div>
     </div>
 
-    <ValueCard vd={vd} />
+    <ValueCard vd={vd} rules={rules} />
 
     <div className="card card-pad">
-      <h4 style={{ marginTop: 0 }}>Profit over time</h4>
+      <h4 style={{ marginTop: 0 }}>Simulated profit by settlement day</h4>
       <Curve points={run.curve} />
-      <p className="muted">Each dot is one bet, placed on its settlement day. The line adds them up.</p>
+      {run.curve.length > 0 && <p className="muted">Each marker shows the net profit for one publication on its settlement day. The line adds those profits.</p>}
+      {s.settled > run.curve.length && <p className="muted">{s.settled - run.curve.length} publications with known outcomes and missing settlement dates contribute to the profit total only.</p>}
     </div>
 
     <div className="card card-pad">
-      <h4 style={{ marginTop: 0 }}>Why some estimates were not traded</h4>
+      <h4 style={{ marginTop: 0 }}>Publication coverage</h4>
+      <p aria-live="polite">{s.publications} linked · {s.eligible} eligible · {s.selected} selected · {s.traded} with simulated fills · {s.settled} with resolved fills</p>
+      <p className="muted">Eligibility requires a reliable publication time, an above-threshold ladder, and a time within order-book history. The source time must be verified in the study-format input. Raw export clocks are unverified. When a public report day is known, the estimate must precede 00:00 UTC on that day. First and latest select among eligible publications before checking each snapshot for fills.</p>
       <ul className="mt-skip">
-        <li><b>{s.skipped.before_history}</b> before Jan 8 2026 (no order-book history exists before then)</li>
-        <li><b>{s.skipped.no_book}</b> order book not pulled yet on this machine</li>
-        <li><b>{s.skipped.nothing_in_band}</b> nothing for sale in the {rules.minPx}–{rules.maxPx}¢ band (or the book was over {rules.maxBookAgeHours} h old)</li>
-        <li><b>{s.skipped.unsettled}</b> not settled yet</li>
+        {skipCounts.map(([status, count]) => <li key={status}><b>{count}</b> · {PUB_STATUS_LABEL[status]}</li>)}
       </ul>
       {needBooks.length > 0 && <>
         <p>Pull the missing books (sends only these public Kalshi event codes to Predexon, needs <code>PREDEXON_API_KEY</code> in <code>.env</code>):</p>
@@ -105,55 +95,58 @@ export function Backtest({ res, excluded }: { res: PipelineResult; excluded: Set
     </div>
 
     <div className="card card-pad">
-      <h4 style={{ marginTop: 0 }}>Every bet</h4>
-      <div className="mt-scroll"><table className="mt-table">
-        <thead><tr><th>Estimate</th><th>Contract-quarter</th><th className="num">Strikes bought</th><th className="num">Spent</th><th className="num">Paid out</th><th className="num">Profit</th></tr></thead>
-        <tbody>{run.results.map((x, i) => <Fragment key={i}>
-          <tr className={`click${open === i ? " sel" : ""}`} onClick={() => setOpen(open === i ? null : i)}>
-            <td>{day(x.pub.T)}</td><td><code>{x.pub.display}</code></td>
-            <td className="num">{x.fills.length ? new Set(x.fills.map((f) => f.strike)).size : <span className="muted">{STATUS_WORD[x.status]}</span>}</td>
+      <h4 style={{ marginTop: 0 }}>Linked publications</h4>
+      {run.results.length === 0 ? <p className="muted">There are no linked publications in this analysis.</p> : <div className="mt-scroll"><table className="mt-table">
+        <thead><tr><th>Publication date or time</th><th>Contract-quarter</th><th>Status</th><th className="num">Strikes bought</th><th className="num">Spent incl. fees</th><th className="num">Payout</th><th className="num">Net profit</th></tr></thead>
+        <tbody>{run.results.map((x) => <Fragment key={x.pub.line}>
+          <tr className={open === x.pub.line ? "sel" : undefined}>
+            <td>{publicationDate(x.pub)}</td>
+            <td>{x.legs.length ? <button type="button" className="btn" aria-expanded={open === x.pub.line}
+              aria-label={`${open === x.pub.line ? "Hide" : "Show"} strike details for ${x.pub.display}, ${publicationDate(x.pub)}`}
+              onClick={() => setOpen(open === x.pub.line ? null : x.pub.line)}><code>{x.pub.display}</code></button> : <code>{x.pub.display}</code>}</td>
+            <td>{PUB_STATUS_LABEL[x.status]}</td>
+            <td className="num">{x.fills.length ? new Set(x.fills.map((f) => f.marketTicker)).size : "–"}</td>
             <td className="num">{x.fills.length ? usd(x.cost + x.fees) : "–"}</td>
             <td className="num">{usd(x.payout)}</td>
             <td className={`num ${x.pnl === null ? "" : x.pnl > 0 ? "mt-delta-good" : x.pnl < 0 ? "mt-delta-bad" : ""}`}>{x.pnl === null ? "–" : `${x.pnl > 0 ? "▲ " : x.pnl < 0 ? "▼ " : ""}${usd(x.pnl)}`}</td>
           </tr>
-          {open === i && <tr><td colSpan={6}><Legs x={x} /></td></tr>}
+          {open === x.pub.line && x.legs.length > 0 && <tr><td colSpan={7}><Legs x={x} /></td></tr>}
         </Fragment>)}</tbody>
-      </table></div>
-      <p className="muted">Click a row to see each strike: the side bought, the price paid and whether it paid out.</p>
+      </table></div>}
     </div>
   </section>;
 }
 
 const cents = (v: number | null, signed = false) => (v === null ? "–" : `${signed && v > 0 ? "+" : v < 0 ? "−" : ""}${Math.abs(v).toFixed(1)}¢`);
+const publicationDate = (p: Publication) => p.T === null || !p.sourceTimeReliable || !Number.isFinite(p.T)
+  ? p.date : `${new Date(p.T * 1000).toISOString().slice(0, 19).replace("T", " ")} UTC`;
 
-function ValueCard({ vd }: { vd: ReturnType<typeof valueAtDecision> }) {
+function ValueCard({ vd, rules }: { vd: ReturnType<typeof valueAtDecision>; rules: Stage1Rules }) {
   const paid = vd.avgMid === null || vd.avgEdge === null ? null : vd.avgMid + vd.avgEdge;
   return <div className="card card-pad mt-value">
     <h4 style={{ marginTop: 0 }}>How much value was there at decision time?</h4>
-    {vd.n === 0 ? <p className="muted">No settled decisions with a two-sided order book yet.</p> : <>
-      <p>At the moment M Science published, the side its estimate pointed to was priced at <b>{cents(vd.avgMid)}</b> on average (the middle of the best buy and sell offers) and paid out <b>{cents(paid)}</b>: <b className={vd.avgEdge! >= 0 ? "pos" : "neg"}>{cents(vd.avgEdge, true)}</b> of value per $1 contract, before fees. Each decision counts once, however much money was spent on it.</p>
+    <p className="muted">Price is the midpoint of the best bid and ask for the indicated side. Payout is 100¢ if the side wins and 0¢ otherwise. Value is payout minus price, in cents per $1 contract before fees.</p>
+    {vd.n === 0 ? <p className="muted">No decisions with a known outcome and a two-sided book. {vd.noMid} eligible decisions lacked a bid or ask.</p> : <>
+      <p>The indicated side had an average midpoint of <b>{cents(vd.avgMid)}</b> and an average payout of <b>{cents(paid)}</b>, for an average value of <b className={vd.avgEdge! >= 0 ? "pos" : "neg"}>{cents(vd.avgEdge, true)}</b>.</p>
       <div className="mt-kpis">
         <div className="mt-kpi"><span>Decisions</span><b>{vd.n}</b><small>{vd.noMid} skipped: no buy or no sell offer in the book</small></div>
         <div className="mt-kpi"><span>Average value</span><b className={vd.avgEdge! >= 0 ? "pos" : "neg"}>{cents(vd.avgEdge, true)}</b><small>average of (payout − price)</small></div>
         <div className="mt-kpi"><span>Median value</span><b>{cents(vd.medianEdge, true)}</b><small>the typical decision</small></div>
         <div className="mt-kpi"><span>Decisions with value</span><b>{pctTxt(vd.positiveShare, 0)}</b><small>payout above the price</small></div>
-        <div className="mt-kpi"><span>Average price</span><b>{cents(vd.avgMid)}</b><small>middle of the book, side bought</small></div>
+        <div className="mt-kpi"><span>Average price</span><b>{cents(vd.avgMid)}</b><small>midpoint for the indicated side</small></div>
       </div>
       <table className="mt-table"><thead><tr><th>Side</th><th className="num">Decisions</th><th className="num">Average price</th><th className="num">Average value</th></tr></thead>
         <tbody>{([["YES", vd.yes], ["NO", vd.no]] as const).map(([k, e]) => <tr key={k}><td>{k}</td><td className="num">{e.n}</td><td className="num">{cents(e.avgMid)}</td><td className="num">{cents(e.avgEdge, true)}</td></tr>)}</tbody></table>
-      <p className="muted">Contrast, after real fills and fees: the trades above actually made <b>{cents(vd.capturedPerContract, true)}</b> per contract bought (profit ÷ contracts). Fills pay the asking price, not the middle, and fees come off.</p>
-      <p className="muted">A decision is a strike where the rules would buy: the estimate is not equal to the strike, a book at most {DEFAULT_RULES.maxBookAgeHours} h old exists, something is for sale inside the price band, and the strike has settled.</p>
-      <span className="mt-eq">price = (best YES bid + best YES ask) ÷ 2, for NO: 100 − that{"\n"}payout = 100¢ if the side bought won, else 0¢{"\n"}value = payout − price (average, median, share above 0 over all decisions)</span>
     </>}
+    {vd.capturedPerContract !== null && <p>Simulated net profit after fills at the ask and fees was <b>{cents(vd.capturedPerContract, true)}</b> per resolved contract.</p>}
+    <p className="muted">Each decision counts once. It requires an indicated side, a snapshot at most {rules.maxBookAgeHours} hours old, an available contract strictly inside {rules.minPx}–{rules.maxPx}¢, and a known outcome. It counts even when the budget does not reach that offer.</p>
   </div>;
 }
-
-const STATUS_WORD: Record<PubResult["status"], string> = { traded: "", before_history: "before Jan 2026", no_book: "no book", nothing_in_band: "nothing in band", unsettled: "not settled" };
 
 function Legs({ x }: { x: PubResult }) {
   return <div className="mt-legs">
     <p className="muted">M Science said <b>{compact(x.pub.M, 6)}</b>{x.pub.A !== null && <> · reported <b>{compact(x.pub.A, 6)}</b></>}</p>
-    <table className="mt-table"><thead><tr><th>Strike</th><th>Bought</th><th className="num">Cheapest ask</th><th className="num">Contracts</th><th className="num">Avg price</th><th className="num">Spent incl. fee</th><th>Paid?</th><th>Note</th></tr></thead>
+    <table className="mt-table"><thead><tr><th>Strike</th><th>Indicated side</th><th className="num">Cheapest ask</th><th className="num">Simulated contracts</th><th className="num">Avg fill price</th><th className="num">Spent incl. fee</th><th>Paid?</th><th>Note</th></tr></thead>
       <tbody>{x.legs.map((l) => <tr key={l.marketTicker}>
         <td className="num">above {compact(l.strike, 6)}</td>
         <td>{l.side ?? "–"}</td>
@@ -169,7 +162,7 @@ function Legs({ x }: { x: PubResult }) {
 
 function Curve({ points }: { points: CurvePoint[] }) {
   const [hover, setHover] = useState<number | null>(null);
-  if (!points.length) return <p className="muted">No settled bets yet.</p>;
+  if (!points.length) return <p className="muted">No resolved fills with settlement dates to plot.</p>;
   const W = 900, H = 240, L = 56, R = 12, T = 12, B = 26;
   const t0 = points[0].t, t1 = Math.max(points.at(-1)!.t, t0 + 86400);
   const ys = [0, ...points.flatMap((p) => [p.cum, p.pnl])];
@@ -181,19 +174,23 @@ function Curve({ points }: { points: CurvePoint[] }) {
   const ticks = [lo, 0, hi].filter((v, i, a) => a.indexOf(v) === i);
   const h = hover === null ? null : points[hover];
   return <div className="mt-curve">
-    <svg viewBox={`0 0 ${W} ${H}`} role="img" aria-label="Cumulative profit by settlement date">
+    <svg viewBox={`0 0 ${W} ${H}`} role="group" aria-label="Cumulative simulated profit by settlement date">
       {ticks.map((v) => <g key={v}><line x1={L} x2={W - R} y1={y(v)} y2={y(v)} className={v === 0 ? "zero" : "grid"} /><text x={L - 6} y={y(v) + 4} textAnchor="end">{usd(v)}</text></g>)}
       <text x={L} y={H - 6}>{day(t0)}</text><text x={W - R} y={H - 6} textAnchor="end">{day(t1)}</text>
       <path d={d} className="cum" />
-      {points.map((p, i) => <g key={i} onMouseEnter={() => setHover(i)} onMouseLeave={() => setHover(null)}>
-        {p.pnl >= 0 ? <circle cx={x(p.t)} cy={y(p.pnl)} r={4} className="win" /> : <path d={`M${x(p.t) - 4},${y(p.pnl) - 4}l8,8m0,-8l-8,8`} className="loss" />}
-        <title>{`${p.label}\n${day(p.t)}: ${usd(p.pnl)} (total ${usd(p.cum)})`}</title>
+      {points.map((p, i) => <g key={i} tabIndex={0} aria-label={`${p.label}, ${day(p.t)}, ${usd(p.pnl)} profit, ${usd(p.cum)} cumulative`}
+        onMouseEnter={() => setHover(i)} onMouseLeave={() => setHover(null)} onFocus={() => setHover(i)} onBlur={() => setHover(null)}>
+        {p.pnl > 0 ? <circle cx={x(p.t)} cy={y(p.pnl)} r={4} className="win" /> : p.pnl < 0
+          ? <path d={`M${x(p.t) - 4},${y(p.pnl) - 4}l8,8m0,-8l-8,8`} className="loss" />
+          : <rect x={x(p.t) - 3} y={y(0) - 3} width={6} height={6} className="even" />}
+        <title>{`${p.label}\n${day(p.t)} · ${usd(p.pnl)} (total ${usd(p.cum)})`}</title>
       </g>)}
     </svg>
     <div className="mt-curve-legend">
       <span><svg width="16" height="10" aria-hidden><line x1="0" x2="16" y1="5" y2="5" className="cum" /></svg>Total profit so far</span>
-      <span><svg width="10" height="10" aria-hidden><circle cx="5" cy="5" r="4" className="win" /></svg>Bet made money</span>
-      <span><svg width="10" height="10" aria-hidden><path d="M1,1l8,8m0,-8l-8,8" className="loss" /></svg>Bet lost money</span>
+      <span><svg width="10" height="10" aria-hidden><circle cx="5" cy="5" r="4" className="win" /></svg>Profit</span>
+      <span><svg width="10" height="10" aria-hidden><path d="M1,1l8,8m0,-8l-8,8" className="loss" /></svg>Loss</span>
+      <span><svg width="10" height="10" aria-hidden><rect x="2" y="2" width="6" height="6" className="even" /></svg>Break-even</span>
       {h && <span className="mt-curve-hover"><b>{h.label}</b> · {day(h.t)} · {usd(h.pnl)} · total {usd(h.cum)}</span>}
     </div>
   </div>;

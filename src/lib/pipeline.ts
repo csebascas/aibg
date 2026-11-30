@@ -11,7 +11,7 @@ import { leadTimeResults, runMkTests, type MkInput } from "./mkTests";
 
 export interface PipelineRow {
   key: string; keyDisplay: string; tier: Tier;
-  status: "scored" | "unreported" | "no_contract" | "pending_review" | "blocked" | "rejected" | "dropped" | "k_failed";
+  status: "scored" | "unreported" | "unscorable" | "no_contract" | "pending_review" | "blocked" | "rejected" | "dropped" | "k_failed";
   rule?: string; reason: string;
   row?: MsRow; event?: IndexRow; k?: KResult; input?: MkInput;
   reviewEvents?: IndexRow[];
@@ -67,7 +67,7 @@ export async function runPipeline(csvText: string, index: MatchIndex, opts: Pipe
     }
   }
   // volume split over the events that have a usable K, so empty ladders don't drag the median
-  tagVolumes(ks.filter((k) => k.K !== null), audit);
+  tagVolumes(ks.filter((k) => k.K !== null || k.KMedianInterp !== null), audit);
 
   const inputByLine = new Map<number, MkInput>();
   for (const m of selection.matched) {
@@ -101,8 +101,9 @@ export async function runPipeline(csvText: string, index: MatchIndex, opts: Pipe
       if (m) {
         const k = kByLine.get(line), input = inputByLine.get(line);
         if (!k) rows.push({ ...base, event: m.event, status: "k_failed", rule: "k_failed", reason: `Could not compute K: ${failByLine.get(line) ?? "unknown error"}` });
-        else if (k.K === null) rows.push({ ...base, event: m.event, k, input, status: "k_failed", rule: "fit_excluded", reason: `No K: the ladder fit was excluded (${k.flags.join(", ") || "no flags"}).` });
+        else if (k.K === null && k.KMedianInterp === null) rows.push({ ...base, event: m.event, k, input, status: "k_failed", rule: "fit_excluded", reason: `Neither market method could produce an estimate (${k.flags.join(", ") || "no flags"}).` });
         else if (c.A === null) rows.push({ ...base, event: m.event, k, input, status: "unreported", reason: "Not reported yet; K is shown but not scored." });
+        else if (c.A === 0) rows.push({ ...base, event: m.event, k, input, status: "unscorable", rule: "zero_actual", reason: "The reported value is zero, so percent error is undefined." });
         else rows.push({ ...base, event: m.event, k, input, status: "scored", reason: "Scored." });
       } else if (b) rows.push({ ...base, status: "blocked", rule: b.rule, reason: b.reason });
       else if (pending.has(line)) {

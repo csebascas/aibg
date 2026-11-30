@@ -62,6 +62,7 @@ export function checkLink(A: number, strikes: StrikeResult[], settlementValue: n
   if (disagree) return { verdict: "different", disagree, checked, kalshiValue, ratio, unitShift, note: `${disagree} of ${checked} strikes settled the other way from M Science's reported number.` };
   // Strikes agree but the settled number is >10% away: the ladder was too coarse to tell; still a different number.
   if (ratio !== null && !close(ratio, 1, 0.1)) return { verdict: "different", disagree, checked, kalshiValue, ratio, unitShift, note: `Kalshi settled on a number ${Math.abs(ratio - 1) * 100 > 999 ? "far" : `${Math.round(Math.abs(ratio - 1) * 100)}%`} away from M Science's reported number.` };
-  if (checked || ratio !== null) return { verdict: "same", disagree, checked, kalshiValue, ratio, unitShift, note: "Kalshi settled consistently with M Science's reported number." };
+  if (kalshiValue === 0 && A !== 0) return { verdict: "different", disagree, checked, kalshiValue, ratio, unitShift, note: "Kalshi records zero and M Science reports a nonzero outcome." };
+  if (checked || kalshiValue !== null) return { verdict: "same", disagree, checked, kalshiValue, ratio, unitShift, note: "Kalshi settled consistently with M Science's reported number." };
   return { verdict: "unknown", disagree, checked, kalshiValue, ratio, unitShift, note: "Kalshi has not settled this, or its results are not in the store." };
 }

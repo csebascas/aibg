@@ -95,9 +95,9 @@ export function medianFromSurvival(strikes: number[], s: number[]): number | nul
   return null;
 }
 
-/** Strike observations (prices from step 3) -> ladder points. Strikes with no price are dropped. Weight = volume traded to T (at least 1). */
+/** Strike observations (prices from step 3) -> ladder points. Stale and missing prices are excluded. Weight = volume traded to T (at least 1). */
 export const pointsFromSnapshot = (strikes: StrikeObs[]): LadderPoint[] =>
-  strikes.filter((s) => s.p !== null).map((s) => ({ strike: s.strike, p: s.p!, weight: Math.max(1, s.volume) }));
+  strikes.filter((s) => s.p !== null && !s.stale).map((s) => ({ strike: s.strike, p: s.p!, weight: Math.max(1, s.volume) }));
 
 export function fitLadder(points: LadderPoint[], type: "ABOVE" | "RANGE", audit: AuditLog, ctx: { matchKey: string; eventTicker?: string }, th: Thresholds = DEFAULT_THRESHOLDS): DistFit {
   const log = (action: "COMPUTED" | "ADJUSTED" | "FLAGGED", rule: string, inputs: Record<string, unknown>, result: Record<string, unknown>, reason: string) =>

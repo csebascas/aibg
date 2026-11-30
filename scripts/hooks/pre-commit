@@ -1,6 +1,6 @@
 #!/bin/sh
 # Blocks commits that contain client data. Installed via: git config core.hooksPath scripts/hooks
-bad=$(git diff --cached --name-only --diff-filter=ACM | grep -iE '\.(csv|tsv|xlsx|xls|parquet|duckdb|zip)$|^(public/)?data/|(^|/)client-data/|(^|/)\.env')
+bad=$(git diff --cached --name-only --diff-filter=ACM | grep -iE '\.(csv|tsv|xlsx|xls|parquet|duckdb|zip|pdf|pptx|jsonl)$|^(public/)?data/|(^|/)client-data/|(^|/)\.env|(^|/)(findings_summary|match_index|mscience_baseline_audit|manifest_[^/]*)\.json$')
 if [ -n "$bad" ]; then
   echo "BLOCKED: data-like files staged (client data must never be committed):"; echo "$bad"; exit 1
 fi

@@ -18,15 +18,15 @@ export default function App() {
           <div className="brand">
             <div>
               <h1>M Science × Kalshi</h1>
-              <div className="sub">Everything runs on this machine. The M Science file is never uploaded.</div>
+              <div className="sub">Local research dashboard · M Science forecasts and Kalshi markets</div>
             </div>
           </div>
         </div>
       </header>
       <main className="shell">
         <div className="page-head">
-          <h2>Is M Science ahead of the Kalshi market, and could you trade it?</h2>
-          <p>Each M Science estimate is compared with Kalshi&rsquo;s price at the moment it came out, then scored against the reported number.</p>
+          <h2>Forecast accuracy and simulated trading returns</h2>
+          <p>Compare paired forecasts against the same reported outcome. The backtest estimates returns for linked forecasts with a verifiable decision time and historical order-book coverage.</p>
         </div>
         <MatchPage />
       </main>

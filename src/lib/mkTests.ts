@@ -30,9 +30,9 @@ export interface Resid {
   matchKey: string;
   tier: MkTier;
   vol: MkVol | null;
-  /** Calendar days from the estimate snapshot to the public report day; null when its date is unavailable. */
+  /** Elapsed days from the estimate snapshot to the public report timestamp; null when unavailable. */
   daysBeforeReport: number | null;
-  /** (X - A) / A */
+  /** (X - A) / |A| */
   errM: number; errK: number; errC: number | null;
   absErrM: number; absErrK: number; absErrC: number | null;
   /** absErrK - absErrM. Positive = MScience was closer than the market. */
@@ -45,10 +45,12 @@ export interface Resid {
   /** (A - K) / sigmaK: how many market spreads the truth landed from the market's middle guess. */
   zA: number | null;
   /** (M - K) / K */
-  gapMK: number;
+  gapMK: number | null;
   gapCK: number | null;
   /** Direction signs (-1, 0, 1) of M - K, C - K and A - K. */
   sgnM: number; sgnC: number | null; sgnA: number;
+  /** Direction of actual against the market on the same publications as consensus. */
+  sgnAC: number | null;
   /** Number of timestamped MScience/Kalshi comparisons averaged into this contract result. */
   updates: number;
 }
@@ -65,9 +67,8 @@ export function residuals(inputs: MkInput[]): { rows: Resid[]; excluded: Exclude
     if (!fin(r.A)) { excluded.push({ matchKey: r.matchKey, reason: "not reported yet" }); continue; }
     if (r.A === 0) { excluded.push({ matchKey: r.matchKey, reason: "reported number is 0 (percent error undefined)" }); continue; }
     if (!fin(r.K)) { excluded.push({ matchKey: r.matchKey, reason: "no market middle guess" }); continue; }
-    if (r.K === 0) { excluded.push({ matchKey: r.matchKey, reason: "market middle guess is 0 (gap undefined)" }); continue; }
     if (!fin(r.M)) { excluded.push({ matchKey: r.matchKey, reason: "no MScience estimate" }); continue; }
-    const err = (x: number) => (x - r.A!) / r.A!;
+    const err = (x: number) => (x - r.A!) / Math.abs(r.A!);
     const errM = err(r.M), errK = err(r.K), errC = fin(r.C) ? err(r.C) : null;
     const absErrM = Math.abs(errM), absErrK = Math.abs(errK), absErrC = errC === null ? null : Math.abs(errC);
     rows.push({
@@ -77,8 +78,9 @@ export function residuals(inputs: MkInput[]): { rows: Resid[]; excluded: Exclude
       d: absErrK - absErrM, dC: absErrC === null ? null : absErrK - absErrC,
       mMinusK: absErrM - absErrK,
       zA: fin(r.sigmaK) && r.sigmaK > 0 ? (r.A - r.K) / r.sigmaK : null,
-      gapMK: (r.M - r.K) / r.K, gapCK: errC === null ? null : (r.C! - r.K) / r.K,
+      gapMK: r.K === 0 ? null : (r.M - r.K) / r.K, gapCK: errC === null || r.K === 0 ? null : (r.C! - r.K) / r.K,
       sgnM: sgn(r.M - r.K), sgnC: fin(r.C) ? sgn(r.C - r.K) : null, sgnA: sgn(r.A - r.K),
+      sgnAC: errC === null ? null : sgn(r.A - r.K),
       updates: 1,
     });
   }
@@ -94,19 +96,24 @@ export function aggregateContracts(snapshots: Resid[]): Resid[] {
   const groups = new Map<string, Resid[]>();
   for (const r of snapshots) { const g = groups.get(r.matchKey); if (g) g.push(r); else groups.set(r.matchKey, [r]); }
   const avg = (rows: Resid[], key: keyof Resid) => rows.reduce((s, r) => s + (r[key] as number), 0) / rows.length;
+  const avgAvailable = (rows: Resid[], key: "daysBeforeReport" | "gapMK" | "gapCK" | "zA") => {
+    const available = rows.filter((r) => r[key] !== null);
+    return available.length ? avg(available, key) : null;
+  };
   return [...groups.values()].map((g) => {
     const first = g[0], errM = avg(g, "errM"), errK = avg(g, "errK");
     const withC = g.filter((r) => r.errC !== null);
     const errC = withC.length ? avg(withC, "errC") : null;
     const absErrM = avg(g, "absErrM"), absErrK = avg(g, "absErrK"), absErrC = withC.length ? avg(withC, "absErrC") : null;
-    const z = g.filter((r) => r.zA !== null);
+    const consensusMarketError = withC.length ? avg(withC, "errK") : null;
     return {
       matchKey: first.matchKey, tier: first.tier, vol: g.filter((r) => r.vol === "HIGH_VOL").length * 2 >= g.length ? "HIGH_VOL" : "LOW_VOL",
-      daysBeforeReport: (() => { const timed = g.filter((r) => r.daysBeforeReport !== null); return timed.length ? avg(timed, "daysBeforeReport") : null; })(),
+      daysBeforeReport: avgAvailable(g, "daysBeforeReport"),
       errM, errK, errC, absErrM, absErrK, absErrC, d: absErrK - absErrM, mMinusK: absErrM - absErrK,
-      dC: absErrC === null ? null : absErrK - absErrC, zA: z.length ? avg(z, "zA") : null,
-      gapMK: avg(g, "gapMK"), gapCK: withC.length ? avg(withC, "gapCK") : null,
-      sgnM: sgn(errM - errK), sgnC: errC === null ? null : sgn(errC - errK), sgnA: sgn(-errK), updates: g.length,
+      dC: absErrC === null ? null : avg(withC, "absErrK") - absErrC, zA: avgAvailable(g, "zA"),
+      gapMK: avgAvailable(g, "gapMK"), gapCK: avgAvailable(g, "gapCK"),
+      sgnM: sgn(errM - errK), sgnC: errC === null ? null : sgn(errC - consensusMarketError!), sgnA: sgn(-errK),
+      sgnAC: consensusMarketError === null ? null : sgn(-consensusMarketError), updates: g.length,
     };
   });
 }
@@ -341,8 +348,7 @@ function pairedLine(side: "M" | "C", r: PairedT): string {
   if (r.tooFew) return `Not enough matched reports to compare (${r.n}).`;
   const m = r.meanD!, name = who(side);
   const closer = m > 0 ? `${name} missed by ${pts(Math.abs(m))} less than the market` : m < 0 ? `${name} missed by ${pts(Math.abs(m))} more than the market` : `${name} and the market missed by the same amount`;
-  const luck = r.p! < 0.05 ? "Unlikely to be luck." : "Could easily be luck.";
-  return `On average ${closer} (95% range ${pts(r.ci![0])} to ${pts(r.ci![1])}, ${pTxt(r.p!)}). ${luck}${r.hint ? ` Only ${r.n} reports: a hint, not a result.` : ""}`;
+  return `On average ${closer} (95% confidence interval for ${side === "M" ? "M Science" : "consensus"} minus Kalshi: ${pts(-r.ci![1])} to ${pts(-r.ci![0])}, ${pTxt(r.p!)}).${r.hint ? ` Small sample: ${r.n} contract-quarters.` : ""}`;
 }
 
 function wilcoxonLine(side: "M" | "C", r: Wilcoxon): string {
@@ -386,7 +392,7 @@ function sideTests(side: "M" | "C", rows: Resid[]): SideTests {
   const use = rows.filter((r) => (side === "M" ? true : r.dC !== null));
   const d = use.map((r) => (side === "M" ? r.d : r.dC!));
   const est = use.map((r) => (side === "M" ? r.sgnM : r.sgnC));
-  const paired = pairedT(d), w = wilcoxon(d), dir = directionTest(est, use.map((r) => r.sgnA));
+  const paired = pairedT(d), w = wilcoxon(d), dir = directionTest(est, use.map((r) => side === "M" ? r.sgnA : r.sgnAC!));
   return {
     side, n: use.length, paired, wilcoxon: w, direction: dir, medianD: d.length ? median(d) : null,
     plain: { paired: pairedLine(side, paired), wilcoxon: wilcoxonLine(side, w), direction: directionLine(side, dir) },
@@ -395,9 +401,10 @@ function sideTests(side: "M" | "C", rows: Resid[]): SideTests {
 
 export function groupResult(label: string, rows: Resid[], tier: MkTier | "all", vol: "all" | "HIGH_VOL"): GroupResult {
   const zs = rows.filter((r) => r.zA !== null).map((r) => Math.abs(r.zA!));
+  const gaps = rows.flatMap((r) => r.gapMK === null ? [] : [r.gapMK]);
   return {
     label, tier, vol, n: rows.length, m: sideTests("M", rows), c: sideTests("C", rows),
-    medianAbsZ: zs.length ? median(zs) : null, meanGapMK: rows.length ? mean(rows.map((r) => r.gapMK)) : null,
+    medianAbsZ: zs.length ? median(zs) : null, meanGapMK: gaps.length ? mean(gaps) : null,
   };
 }
 

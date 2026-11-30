@@ -4,7 +4,7 @@ Context for Claude Code sessions working in this repo.
 
 ## What this is
 
-A student project team is studying whether **prediction-market prices (Polymarket, Kalshi) help a client company predict earnings and other company/macro events** better than the client's own data. This repo is a **local-only website** for comparing every data source we could use, browsing the actual contracts, and sizing the usable sample. Later it will hold the analysis (Brier score, calibration, "does the market add information beyond the client's signal").
+A student project team is studying whether **prediction-market prices (Polymarket, Kalshi) help a client company predict earnings and other company/macro events** better than the client's own data. This repo is a **local-only website** for comparing every data source we could use, browsing the actual contracts, and sizing the usable sample. The current dashboard opens directly to Match & Test. It imports a local M Science file, compares paired forecast accuracy by fiscal period, simulates a historical order-book strategy, and generates aggregate exports. See [the README](README.md) and [the methodology](docs/METHODOLOGY.md).
 
 The team is not finance-heavy. Explain finance terms in plain words in UI copy and in replies.
 
@@ -17,7 +17,7 @@ The team is not finance-heavy. Explain finance terms in plain words in UI copy a
    - `team-research`: from vendor docs/pricing pages, not tested.
    - `to-verify`: claimed, unconfirmed.
    Do not upgrade a status without actually pulling data. Do not invent vendor URLs, prices or history dates; leave `url` empty if unknown.
-4. **Claude must never read client data.** Anything Claude reads is sent to Anthropic's API. Client files live outside the repo (e.g. `~/client-data/`), are loaded only through the browser upload on the Client correlation tab, and are blocked from Claude's tools by `.claude/settings.json`. Never paste real client rows into chat; never use browser automation on that tab. A CSP in `vite.config.ts` (`connect-src 'self'`) stops the page from sending anything off-machine, and `scripts/hooks/pre-commit` (enabled with `git config core.hooksPath scripts/hooks`) blocks data files and client column names from being committed. No Vercel/hosted deploys.
+4. **Claude must never read client data.** Anything Claude reads is sent to Anthropic's API. Client files live outside the repo (e.g. `~/client-data/`), are loaded through the appropriate local dashboard view, and are blocked from Claude's tools by `.claude/settings.json`. Never paste real client rows into chat; use synthetic inputs for browser automation. A CSP in `vite.config.ts` (`connect-src 'self'`) stops the page from sending anything off-machine, and `scripts/hooks/pre-commit` (enabled with `git config core.hooksPath scripts/hooks`) blocks data files and client column names from being committed. No Vercel/hosted deploys.
 5. Market-data APIs are public; scripts must not need secrets. If a vendor key is ever needed, read it from `.env` (git-ignored).
 6. The contract store (`public/data/contracts/`, public market data only) is shared through the team's Cloudflare R2 bucket with `scripts/sync_store.py` (R2 keys in `.env`). It only ever uploads `meta.json`, `raw.json`, `prices.parquet` and, for Kalshi, `book.json` (Predexon order-book history; added 2026-11-28 with Oscar's OK to avoid ~day-long pulls per person; Predexon's terms are silent on team sharing, so the question is out to them). Never widen that to other files.
 
@@ -44,7 +44,9 @@ npm run match:report -- ~/client_data/<export>.csv   # names-only matching cover
 
 Run Python scripts from the repo root.
 
-## Using the Client correlation tab (teammates start here)
+## Original Client Correlation workflow
+
+This is a reference for the legacy components. The current dashboard opens directly to Match & Test.
 
 Answers: *would Polymarket's price have predicted the outcome better than the client's own signal?*
 
@@ -76,7 +78,9 @@ Try it without client data: `python scripts/make_demo_client_file.py`, then choo
 
 Limits: the market only predicts an **EPS beat/miss** (Polymarket). The prior price is anchored to 00:00 UTC on the report date so it is always pre-report. Kalshi has no EPS beat/miss markets, so it is not in this test yet.
 
-## MScience estimates tab (hand entry, Kalshi KPI ladders)
+## Original M Science Estimates workflow
+
+This is a reference for the legacy hand-entry components. Match & Test uses the study input format in the [methodology](docs/METHODOLOGY.md#2-stage-1-ingest-srclibingestts).
 
 Answers: *at the moment MScience published an estimate, how far was it from consensus, the reported number and what the Kalshi ladder was pricing?* Built for entering data by hand when AI can't be used on client data.
 
@@ -85,6 +89,10 @@ Answers: *at the moment MScience published an estimate, how far was it from cons
 - **Placeholder model:** the estimate's implied price assumes a normal miss of "Typical miss" % (`impliedYes` in `lib/estimates.ts`). Swap it for whatever the team picks; the rest of the page doesn't care.
 - **CSV format** (Load / Save / template buttons): `ticker,kalshi_event,metric,as_of_utc,estimate,consensus,reported,unit,note,dummy`. `kalshi_event` = the event id in `index.json` (e.g. `KXTSLA-26OCTDELIV`). `as_of_utc` = when MScience published it: `2026-10-15T14:30Z`, `2026-10-15 14:30` (read as UTC) or a bare date (= 00:00 UTC, earliest possible). `unit` uses `parseUnit` (`COUNT (M)`, `USD (B)`, `%`); empty = same unit as the Kalshi strikes (deliveries in vehicles, cardholders in people, GMS in dollars, growth in % points). Import errors name the line and column, never the value.
 - **Client data handling:** rows live only in the tab's memory; nothing is written until Save CSV (to Downloads: move it to `~/client-data/`). No localStorage. Reloading clears it; switching tabs does not (App keeps the tab mounted once opened). Dummy rows are never saved. Claude may drive this tab in a browser **only on a fresh page load showing the dummy estimate**, never after real rows were typed or loaded.
+
+## Match & Test
+
+Use synthetic inputs for tests and screenshots. Run `npm run check:research` for the study pipeline and PDF, and `npm run check:distribution` to verify the Vite packaging rules. The local working index can contain reviewer names, review times, and notes. The production build carries allowed match labels and statuses and a two-count baseline. Keep the working index and row-level diagnostics private.
 
 ## Layout
 
@@ -138,8 +146,6 @@ Stack: Vite 5, React 18, TypeScript (strict), plain CSS with tokens in `src/styl
 
 - [ ] Per-market page: 1-min price chart from local Parquet/JSON with the report time marked.
 - [ ] Calibration chart (table exists in the Client correlation tab; add a plot).
-- [ ] Kalshi pre-report prices for the KPI ladders, so Kalshi can enter the same test.
-- [ ] Load the client's data locally (CSV/Parquet drop zone, never uploaded) and join on ticker + report date.
 - [ ] Kalshi pull script for KPI ladders and CPI series.
 - [ ] Fill in the `unchecked` cells in `src/data/contracts.ts`.
 - [ ] Vendor free-tier checks (Marketlens, Predexon, Convex Lake): flip to `verified` with proof links.

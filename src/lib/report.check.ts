@@ -1,58 +1,83 @@
-// Self-check for lib/report.ts (synthetic numbers only): the PDF builds, reloads, paginates, and survives odd characters.
-import { PDFDocument } from "pdf-lib";
-import { buildReportPdf, pdfSafe, type ReportSummary } from "./report";
+// Synthetic report QA. Set AIBG_REPORT_FIXTURE_PDF to also write the rendered fixture to that path.
+import { writeFileSync } from "node:fs";
+import { PDFArray, PDFDocument, PDFRawStream, decodePDFRawStream } from "pdf-lib";
+import { buildReportPdf, pdfSafe, type BacktestVariant, type ReportSummary } from "./report";
 
-const ok = (c: boolean, what: string) => { if (!c) throw new Error(`FAIL: ${what}`); };
+const ok = (condition: boolean, what: string) => { if (!condition) throw new Error(`FAIL: ${what}`); };
 
-// ── sanitizing for the standard (WinAnsi) fonts ──
-ok(pdfSafe("−5% ≈ ✓ ✕ ≥ “q” ‘s’") === "-5% ~ yes no >= \"q\" 's'", `swaps: got ${pdfSafe("−5% ≈ ✓ ✕ ≥ “q” ‘s’")}`);
-ok(pdfSafe("café – 50¢ · ×") === "café – 50¢ · ×", "WinAnsi characters are kept");
-ok(pdfSafe("a😀b中c") === "abc", "unencodable characters are dropped");
+ok(pdfSafe("−5% ≈ ✓ ✕ ≥ “q” ‘s’") === "-5% ~ yes no >= \"q\" 's'", "known substitutions");
+ok(pdfSafe("café – 50¢ · ×") === "café – 50¢ · ×", "WinAnsi characters");
+ok(pdfSafe("a😀b中c") === "abc", "remove unsupported characters safely");
 
-const T0 = Date.UTC(2026, 2, 1) / 1000;
-const variant = (label: string, pnl: number) => ({
-  label, band: "10-90c", use: "every", publications: 6, settled: 4, profitable: 3, losing: 1, spent: 4000, fees: 60, pnl, roi: pnl / 4000,
-  skipped: { before_history: 1, no_book: 0, nothing_in_band: 1, unsettled: 0 },
-  curve: [{ t: T0, pnl: 120, cum: 120 }, { t: T0 + 5 * 86400, pnl: -80, cum: 40 }, { t: T0 + 20 * 86400, pnl: 210, cum: 250 }, { t: T0 + 40 * 86400, pnl: 60, cum: 310 }],
+const variant = (label: string, pnl: number, settledQuarters = 8): BacktestVariant => ({
+  label, publications: 14, eligible: 13, selected: 13, settled: 10, settledQuarters, spent: 4000, pnl, roi: pnl / 4000,
+  skipped: [{ label: "Before order-book history began", n: 1 }, { label: "No qualifying fill", n: 2 }, { label: "Outcomes still unknown", n: 1 }],
 });
-const rows = (n: number) => Array.from({ length: n }, (_, i) => ({ label: `DEMO${i}|DEMO Widgets − sold ≈ ✓|2026|Q${(i % 4) + 1}`, updates: 1 + (i % 3), mErr: 0.01 * (i % 7), kErr: 0.012 * (i % 5) }));
-const summary = (n: number): ReportSummary => ({
-  generatedAt: "2026-11-30", methodLabel: "50% threshold", excluded: { quarters: 1, estimates: 2 },
-  rules: { spreadCapCents: 10, staleHours: 24, nearCloseHours: 72, fiscalWindowDays: [-21, 75] },
+const summary: ReportSummary = {
+  generatedAt: "2026-11-30", synthetic: true, methodLabel: "50% threshold",
+  provenance: { runId: "synthetic-run-id", indexVersion: "synthetic-index", indexBuiltAt: "2026-11-30T00:00:00Z", analysisRevision: "synthetic-revision" },
+  excluded: { quarters: 1, estimates: 2 },
+  rules: { spreadCapCents: 10, staleHours: 24, nearCloseHours: 48, fiscalWindowDays: [0, 75] },
   coverage: {
     rowsRead: 120, rejected: 2, duplicates: 3, tickers: 12,
-    funnel: [{ label: "In the file, 2024 on", note: "contract-quarters", n: 40 }, { label: "Company is on Kalshi", note: "−", n: 30 }, { label: "Same quarter on Kalshi", note: "≈", n: 22 }, { label: "Linked to a Kalshi event", note: "✓", n: n }],
-    notLinkedSameQuarter: 4, needsReview: 2, suspectLinks: 1, blocked: [{ why: "Estimate within 72 hours of Kalshi closing", n: 2 }],
+    funnel: [{ label: "In the file, 2024 on", note: "contract-quarters", n: 40 }, { label: "Company is on Kalshi", note: "public markets", n: 30 }, { label: "Same quarter on Kalshi", note: "event present", n: 22 }, { label: "Linked to a Kalshi event", note: "safety checks passed", n: 15 }],
+    notLinkedSameQuarter: 7, needsReview: 2, suspectLinks: 1, blocked: [{ why: "Estimate too close to market close", n: 2 }],
   },
   accuracy: {
-    linkedQuarters: n, quarters: n, estimates: n * 2, mMedian: 0.031, kMedian: 0.052, mMean: 0.04, kMean: 0.06, mCloser: Math.ceil(n * 0.6), kCloser: Math.floor(n * 0.4), ties: 0,
+    quarters: 12, estimates: 24, mMedian: 0.031, kMedian: 0.052, mMean: 0.04, kMean: 0.06, mCloser: 7, kCloser: 4, ties: 1,
     meanDiff: -0.02, ci: [-0.04, 0.001], p: 0.06, side: { hits: 7, n: 11, p: 0.55 },
-    byTiming: [{ label: "90–31 days before", n: 5, mErr: 0.05, kErr: 0.07, mCloser: 0.6 }, { label: "30–15 days before", n: 0, mErr: null, kErr: null, mCloser: null }, { label: "14–3 days before", n: 9, mErr: 0.02, kErr: 0.03, mCloser: 0.55 }],
-    byVolume: [{ label: "Low volume", sub: "1–10 contracts", n: 3, mErr: 0.03, kErr: 0.09, mCloser: 1 }, { label: "Middle", n: 3, mErr: 0.04, kErr: 0.05, mCloser: 0.67 }, { label: "High volume", n: 4, mErr: 0.02, kErr: 0.02, mCloser: 0.5 }],
-    diffs: Array.from({ length: n }, (_, i) => ((i % 9) - 5) / 100),
+    byTiming: [{ label: "90–61 days before", n: 7, mErr: 0.05, kErr: 0.07, mCloser: 0.6 }, { label: "60–31 days before", n: 0, mErr: null, kErr: null, mCloser: null }, { label: "30–15 days before", n: 6, mErr: 0.02, kErr: 0.03, mCloser: 0.55 }, { label: "14–8 days before", n: 5, mErr: 0.07, kErr: 0.03, mCloser: 0.55 }, { label: "7–3 days before", n: 5, mErr: 0.02, kErr: 0.03, mCloser: 0.55 }],
+    byVolume: [{ label: "Lower third", n: 4, mErr: 0.123456, kErr: 0.09, mCloser: 1 }, { label: "Middle third", n: 4, mErr: 0.03, kErr: 0.05, mCloser: 0.67 }, { label: "Upper third", n: 4, mErr: 0.02, kErr: 0.02, mCloser: 0.5 }],
   },
-  backtest: { budget: 1000, feeRate: 0.07, maxBookAgeHours: 24, variants: [variant("10–90¢, every estimate", 310), variant("20–80¢, every estimate", 120)], best: 0, standard: 0,
-    value: { n: 2, avgEdge: -5, avgMid: 55, medianEdge: -5, positiveShare: 0.5, noMid: 1, yes: { n: 2, avgEdge: -5, avgMid: 55 }, no: { n: 0, avgEdge: null, avgMid: null }, capturedPerContract: -8.2 } },
-  rows: rows(n),
-});
+  backtest: {
+    budget: 1000, feeRate: 0.07, maxBookAgeHours: 24, bookHistoryStart: "2026-01-08",
+    variants: [variant("10–90¢, every estimate", 310), variant("10–90¢, first per quarter", 120), variant("10–90¢, latest per quarter", 420),
+      variant("20–80¢, every estimate", 240), variant("20–80¢, first per quarter", 550), variant("20–80¢, latest per quarter", 999, 4)],
+    standard: 0,
+    value: { quarters: 6, n: 12, avgEdge: -5, avgMid: 55, capturedPerContract: -8.2 },
+  },
+};
 
-const small = await buildReportPdf(summary(12));
-ok(new TextDecoder().decode(small.slice(0, 5)) === "%PDF-", "bytes start with %PDF-");
-const doc = await PDFDocument.load(small);
-const pagesSmall = doc.getPageCount();
-ok(pagesSmall >= 4 && pagesSmall <= 8, `small report has 4-8 pages, got ${pagesSmall}`);
+function extractPages(doc: PDFDocument) {
+  return doc.getPages().map((page) => {
+    const contents = page.node.Contents();
+    const streams = contents instanceof PDFArray ? contents.asArray().map((ref) => doc.context.lookup(ref)) : [contents];
+    return streams.flatMap((stream) => {
+      if (!(stream instanceof PDFRawStream)) return [];
+      const ops = Buffer.from(decodePDFRawStream(stream).decode()).toString("latin1");
+      return [...ops.matchAll(/<([a-f\d]*)>\s*Tj/gi)].map((match) => Buffer.from(match[1], "hex").toString("latin1"));
+    }).join(" ");
+  });
+}
+
+const pdf = await buildReportPdf(summary);
+ok(new TextDecoder().decode(pdf.slice(0, 5)) === "%PDF-", "PDF signature");
+const doc = await PDFDocument.load(pdf);
+const pages = extractPages(doc);
+const content = pages.join(" ");
+ok(pages.length >= 4 && pages.length <= 8, "report paginates");
 ok(doc.getPages().every((p) => Math.round(p.getWidth()) === 612 && Math.round(p.getHeight()) === 792), "US Letter pages");
-ok(doc.getTitle() === "M Science estimates vs Kalshi prediction markets", "document title set");
+ok(doc.getTitle() === "M Science estimates vs Kalshi prediction markets", "document title");
+ok(pages[0].includes("Synthetic demonstration") && pages[0].includes("Agreed default backtest") && pages[0].includes("$310") && pages[0].includes("Small sample"), "labeled fixture, default and sample caveat on first page");
+ok(!pages[0].includes("$550") && !pages[0].includes("Data and matching coverage"), "abstract has its own page");
+ok(content.includes("Retrospective sensitivity analysis") && content.includes("$550"), "release eligible retrospective results only in sensitivity section");
+ok(content.includes("Highest observed return") && !pages[0].includes("Highest observed return"), "rank reportable outcomes only in the sensitivity section");
+ok(!content.includes("$999") && !content.includes("12.3%"), "suppress small backtest and volume subgroup outcomes");
+ok(content.includes("synthetic-index") && content.includes("synthetic-revision"), "provenance appears in the report");
+ok(content.includes("Manual exclusions") && content.includes("full input"), "exclusion scope is visible");
+ok(!content.includes("Appendix") && !content.includes("Every quarter"), "individual outcomes remain outside the shareable report");
 
-const big = await PDFDocument.load(await buildReportPdf(summary(200)));
-ok(big.getPageCount() >= pagesSmall + 3, `a 200-row appendix spills onto more pages (${big.getPageCount()} vs ${pagesSmall})`);
+const limited = await buildReportPdf({
+  ...summary, coverage: { ...summary.coverage, suspectLinks: null },
+  accuracy: { ...summary.accuracy, quarters: 4 },
+  backtest: { ...summary.backtest!, variants: [variant("10–90¢, every estimate", 1944, 4)], value: { ...summary.backtest!.value!, quarters: 4 } },
+});
+const limitedText = extractPages(await PDFDocument.load(limited)).join(" ");
+ok(limitedText.includes("withheld") && limitedText.includes("still pending"), "disclose low sample size and unfinished settlement checks");
+ok(!limitedText.includes("3.1%") && !limitedText.includes("$1,944") && !limitedText.includes("8.2¢"), "no small-sample outcomes");
 
-// a backtest whose decisions all lacked a two-sided book still builds
-const noMid = summary(5);
-await buildReportPdf({ ...noMid, backtest: { ...noMid.backtest!, value: { ...noMid.backtest!.value!, n: 0, avgEdge: null, avgMid: null, medianEdge: null, positiveShare: null, noMid: 4 } } });
+const empty = await buildReportPdf({ ...summary, backtest: null, accuracy: { ...summary.accuracy, quarters: 0, estimates: 0, byTiming: [], byVolume: [] } });
+ok(extractPages(await PDFDocument.load(empty)).some((p) => p.includes("no eligible linked publications")), "empty analysis remains readable");
 
-// nothing scored and no backtest still builds
-const empty = await buildReportPdf({ ...summary(0), backtest: null, rows: [], accuracy: { ...summary(0).accuracy, quarters: 0, mMedian: null, kMedian: null, diffs: [] } });
-ok((await PDFDocument.load(empty)).getPageCount() >= 2, "empty report builds");
-
+if (process.env.AIBG_REPORT_FIXTURE_PDF) writeFileSync(process.env.AIBG_REPORT_FIXTURE_PDF, pdf);
 console.log("report.check: all passed");

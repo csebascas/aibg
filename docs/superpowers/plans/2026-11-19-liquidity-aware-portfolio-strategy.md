@@ -1,5 +1,7 @@
 # Liquidity-aware portfolio strategy Implementation Plan
 
+> Historical design or implementation plan. See the [current Match & Test methodology](../../METHODOLOGY.md) for the shipped workflow, timing windows, trading simulation, and exports.
+
 > **For agentic workers:** REQUIRED SUB-SKILL: Use superpowers:subagent-driven-development (recommended) or superpowers:executing-plans to implement this plan task-by-task. Steps use checkbox (`- [ ]`) syntax for tracking.
 
 **Goal:** Add a no-look-ahead strategy dashboard that compares M Science, consensus, and Kalshi across three lead-time periods and ranks capacity-constrained candidate signals.

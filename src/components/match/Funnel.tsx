@@ -6,7 +6,7 @@ import { idxReject } from "./idxApi";
 import type { PipelineResult } from "../../lib/pipeline";
 
 // The matching funnel agreed on Nov 24: same ticker -> same fiscal year and quarter -> same metric.
-// Counts are contract-quarters (one per match key), not file lines. No AI: a person approves every link.
+// Counts are distinct contract-quarters. Links can be approved or established by a matching rule.
 
 export interface FunnelKey {
   key: string; display: string; ticker: string; fy: number; fq: number;
@@ -15,7 +15,7 @@ export interface FunnelKey {
   status: string; rule?: string; reason: string;
 }
 
-const LINKED = new Set(["scored", "unreported", "k_failed"]);
+const LINKED = new Set(["scored", "unreported", "unscorable", "k_failed"]);
 /** Kalshi's KPI markets start in 2024; earlier quarters can never match, so they stay out of the funnel. */
 export const FIRST_YEAR = 2024;
 
@@ -48,7 +48,7 @@ export function Funnel({ keys, likely }: { keys: FunnelKey[]; likely: number }) 
       { label: "In the file, 2024 on", n, note: "contract-quarters (ticker + metric + year + quarter)" },
       { label: "Company is on Kalshi", n: t, note: "Kalshi lists some KPI market for this ticker" },
       { label: "Same quarter on Kalshi", n: q, note: "a Kalshi event for that ticker, fiscal year and quarter" },
-      { label: "Linked to a Kalshi event", n: l, note: "approved, or an exact / clear wording match" },
+      { label: "Linked to a Kalshi event", n: l, note: "approved, or matched by rule" },
     ];
   }, [keys]);
   const missed = keys.filter((k) => k.quarterOnKalshi && !k.linked);
@@ -56,7 +56,7 @@ export function Funnel({ keys, likely }: { keys: FunnelKey[]; likely: number }) 
   const max = Math.max(1, steps[0].n);
   return <section className="card card-pad mt-funnel" aria-labelledby="funnel-title">
     <h3 id="funnel-title">Matching</h3>
-    <p>Each step keeps the contract-quarters that pass. The gap between the last two bars is where a person needs to look.</p>
+    <p>Each bar counts distinct company, metric and fiscal-period combinations. The last two bars show how many periods had a potential market and how many were linked.</p>
     <div className="mt-funnel-bars">
       {steps.map((s) => <div key={s.label}>
         <span>{s.label}<small>{s.note}</small></span>
@@ -64,7 +64,7 @@ export function Funnel({ keys, likely }: { keys: FunnelKey[]; likely: number }) 
         <strong>{s.n}</strong>
       </div>)}
     </div>
-    <p className="mt-sent"><b>{missed.length}</b> contract-quarters are for a company and quarter Kalshi trades but are not linked. Most are metrics Kalshi has no market for (revenue, yields, segments); <b>{likely}</b> look like real matches and are listed first below{blocked.length ? <>; <b>{blocked.length}</b> were linked but stopped by a safety check (list at the bottom)</> : null}.</p>
+    <p className="mt-sent"><b>{missed.length}</b> contract-quarters are for a company and quarter Kalshi trades but are not linked. <b>{likely}</b> look like real matches and are listed first below{blocked.length ? <>; <b>{blocked.length}</b> had a candidate stopped by a safety check (list at the bottom)</> : null}.</p>
   </section>;
 }
 
@@ -75,7 +75,7 @@ export function BlockedList({ keys }: { keys: FunnelKey[] }) {
     <table className="mt-table" style={{ marginTop: 8 }}><thead><tr><th>Contract-quarter</th><th>Check</th><th>Why</th></tr></thead><tbody>
       {blocked.map((k) => <tr key={k.key}><td><code>{k.display}</code></td><td>{k.rule}</td><td>{k.reason}</td></tr>)}
     </tbody></table>
-    <p className="muted">These are not errors to approve away. The checks are in “How it’s calculated” (step 2).</p>
+    <p className="muted">See “How it’s calculated”, section 1, for the matching checks.</p>
   </details>;
 }
 

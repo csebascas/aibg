@@ -1,6 +1,6 @@
 // Stage 1 of the Phase 2 methodology: the all-in, rule-based portfolio on M Science's calls, held to settlement.
 // Pure functions over numbers (no React, no network). The page passes in each publication with its ladder's
-// historical order books; nothing here is stored or sent. See docs/METHODOLOGY.md section 8.
+// historical order books; nothing here is stored or sent. See docs/METHODOLOGY.md section 7c.
 //
 // The rules (Phase 2 deck, slides 4-5, and the Nov 24 meeting):
 //   1. For every strike "above X?": M Science above X -> buy YES; below X -> buy NO; equal -> skip.
@@ -20,9 +20,12 @@ export interface StrikeLeg {
   book: BookFile | null;
 }
 export interface Publication {
-  key: string; display: string; eventTicker: string;
-  /** Effective time the estimate is priced at (unix s), the same as the accuracy comparison. */
-  T: number; M: number;
+  line: number; key: string; display: string; eventTicker: string; date: string;
+  /** Published time (unix s). The accuracy comparison's synthetic as-of time is never used here. */
+  T: number | null; sourceTimeReliable: boolean; M: number;
+  /** Public report day begins at 00:00 UTC. */
+  reportTs: number | null;
+  strikeType: "ABOVE" | "RANGE";
   /** Reported number, used only when Kalshi's own result is missing. */
   A: number | null;
   settleTs: number | null;
@@ -37,7 +40,7 @@ export interface Stage1Rules {
   feeRate: number;
   /** A book older than this at the publication time is treated as missing. */
   maxBookAgeHours: number;
-  /** Which publications of a contract-quarter trade: every one, or only the first / latest. */
+  /** Which eligible publications of a contract-quarter to simulate. */
   use: "every" | "first" | "latest";
 }
 export const DEFAULT_RULES: Stage1Rules = { budget: 1000, minPx: 10, maxPx: 90, feeRate: 0.07, maxBookAgeHours: 24, use: "every" };
@@ -53,13 +56,31 @@ export interface LegResult {
   /** Midpoint of best bid and best ask at the decision snapshot, in cents of the chosen side (NO = 100 - YES mid). Null if either side of the book is empty. */
   mid: number | null;
 }
-export type PubStatus = "traded" | "before_history" | "no_book" | "nothing_in_band" | "unsettled";
+type IneligibleStatus = "date_only" | "unreliable_time" | "report_day_reached" | "unsupported_ladder" | "before_history";
+export type PubStatus = IneligibleStatus | "not_selected" | "traded" | "no_book" | "no_aligned_strikes" | "nothing_in_band" | "no_fill" | "unsettled";
+export const PUB_STATUS_LABEL: Record<PubStatus, string> = {
+  date_only: "Publication date without a clock time",
+  unreliable_time: "Unverified publication time",
+  report_day_reached: "On or after the public report day (UTC)",
+  unsupported_ladder: "Ladder uses a rule other than “above”",
+  before_history: "Before order-book history began (Jan 8, 2026)",
+  not_selected: "Outside the selected publication timing",
+  no_book: "No fresh order-book snapshot for an aligned strike",
+  no_aligned_strikes: "No strike with an aligned side",
+  nothing_in_band: "No available whole contracts inside the price band",
+  no_fill: "Budget too small for an available contract plus fee",
+  unsettled: "Simulated fills with outcomes still unknown",
+  traded: "Resolved simulated trade",
+};
 export interface PubResult {
   pub: Publication; status: PubStatus; legs: LegResult[]; fills: Fill[];
   contracts: number; cost: number; fees: number; payout: number | null; pnl: number | null;
 }
 export interface Stage1Summary {
-  publications: number; traded: number; settled: number;
+  /** Linked publications, publications eligible by timing and ladder, then publications selected by mode. */
+  publications: number; eligible: number; selected: number;
+  /** Publications with simulated fills and publications with an outcome for every fill. */
+  traded: number; settled: number;
   skipped: Record<Exclude<PubStatus, "traded">, number>;
   cost: number; fees: number; payout: number; pnl: number;
   /** pnl / (cost + fees) over settled trades. */
@@ -71,6 +92,19 @@ export interface Stage1Summary {
 export interface CurvePoint { t: number; pnl: number; cum: number; label: string }
 
 const round2 = (x: number) => Math.round(x * 100) / 100;
+
+export function publicationSkipReason(p: Publication): IneligibleStatus | null {
+  if (p.T === null) return "date_only";
+  if (!p.sourceTimeReliable || !Number.isFinite(p.T)) return "unreliable_time";
+  if (p.reportTs !== null && p.T >= p.reportTs) return "report_day_reached";
+  if (p.strikeType !== "ABOVE") return "unsupported_ladder";
+  if (p.T < BOOK_HISTORY_START) return "before_history";
+  return null;
+}
+
+function emptyResult(pub: Publication, status: PubStatus, legs: LegResult[] = []): PubResult {
+  return { pub, status, legs, fills: [], contracts: 0, cost: 0, fees: 0, payout: null, pnl: null };
+}
 
 /** Kalshi taker fee in dollars for one fill: 7% x contracts x P x (1 - P), rounded UP to the next cent. */
 export function kalshiFee(qty: number, pxCents: number, rate: number): number {
@@ -90,8 +124,9 @@ function resultOf(leg: StrikeLeg, A: number | null): { yes: boolean | null; from
 
 /** Stage 1 for one publication. */
 export function tradePublication(pub: Publication, r: Stage1Rules): PubResult {
-  const empty = (status: PubStatus, legs: LegResult[] = []): PubResult => ({ pub, status, legs, fills: [], contracts: 0, cost: 0, fees: 0, payout: null, pnl: null });
-  if (pub.T < BOOK_HISTORY_START) return empty("before_history");
+  const skip = publicationSkipReason(pub);
+  if (skip) return emptyResult(pub, skip);
+  const T = pub.T!;
 
   type Pool = { leg: number; side: "YES" | "NO"; px: number; sz: number };
   const pool: Pool[] = [];
@@ -100,20 +135,22 @@ export function tradePublication(pub: Publication, r: Stage1Rules): PubResult {
     const base: LegResult = { marketTicker: leg.marketTicker, strike: leg.strike, side, note: null, bookAgeHours: null, bestAsk: null, contracts: 0, cost: 0, fee: 0, won: null, resultFrom: null, mid: null };
     if (!side) return { ...base, note: "Estimate equals the strike" };
     if (!leg.book) return { ...base, note: "No order book pulled" };
-    const at = bookAt(leg.book, pub.T);
+    const at = bookAt(leg.book, T);
     if (!at) return { ...base, note: "No book yet at this time" };
     const age = at.ageSec / 3600;
     if (age > r.maxBookAgeHours) return { ...base, bookAgeHours: age, note: `Book older than ${r.maxBookAgeHours} h` };
     const asks = asksFor(at.book, side);
     const bb = at.book.bidPx[0], ba = at.book.askPx[0];
     if (bb !== undefined && ba !== undefined) base.mid = side === "YES" ? (bb + ba) / 2 : 100 - (bb + ba) / 2;
-    const inBand = asks.filter((l) => l.px > r.minPx && l.px < r.maxPx);
+    const inBand = asks.filter((l) => l.px > r.minPx && l.px < r.maxPx && l.sz >= 1);
     for (const l of inBand) pool.push({ leg: i, side, px: l.px, sz: Math.floor(l.sz) });
-    return { ...base, bookAgeHours: age, bestAsk: asks[0]?.px ?? null, note: !asks.length ? "No sellers" : !inBand.length ? `All asks outside ${r.minPx}-${r.maxPx}¢` : null };
+    return { ...base, bookAgeHours: age, bestAsk: asks[0]?.px ?? null, note: !asks.length ? "No sellers" : !inBand.length ? `No whole contracts inside ${r.minPx}–${r.maxPx}¢` : null };
   });
-  if (legs.every((l) => l.note === "No order book pulled" || l.note === "Estimate equals the strike")) return empty("no_book", legs);
+  if (legs.length && legs.every((l) => !l.side)) return emptyResult(pub, "no_aligned_strikes", legs);
+  if (legs.every((l) => !l.side || l.bookAgeHours === null || l.bookAgeHours > r.maxBookAgeHours)) return emptyResult(pub, "no_book", legs);
+  if (!pool.length) return emptyResult(pub, "nothing_in_band", legs);
 
-  // Cheapest first = best payout multiple first. Ties: the strike further from the estimate (safer) first.
+  // Cheapest first. At a tied price, prefer the strike further from the estimate.
   pool.sort((a, b) => a.px - b.px || Math.abs(pub.legs[b.leg].strike - pub.M) - Math.abs(pub.legs[a.leg].strike - pub.M));
   let left = r.budget;
   const fills: Fill[] = [];
@@ -130,7 +167,7 @@ export function tradePublication(pub: Publication, r: Stage1Rules): PubResult {
     const lr = legs[lv.leg];
     lr.contracts += qty; lr.cost = round2(lr.cost + cost); lr.fee = round2(lr.fee + fee);
   }
-  if (!fills.length) return empty("nothing_in_band", legs);
+  if (!fills.length) return emptyResult(pub, "no_fill", legs);
 
   let payout = 0, unsettled = false;
   legs.forEach((lr, i) => {
@@ -147,11 +184,12 @@ export function tradePublication(pub: Publication, r: Stage1Rules): PubResult {
   return { pub, status: "traded", legs, fills, contracts, cost, fees, payout, pnl: round2(payout - cost - fees) };
 }
 
-/** Keep every publication, or only the first / latest per contract-quarter. */
+/** Keep every eligible publication, or only the first / latest eligible one per contract-quarter. */
 export function choosePublications(pubs: Publication[], use: Stage1Rules["use"]): Publication[] {
-  if (use === "every") return pubs;
-  const by = new Map<string, Publication>();
-  for (const p of pubs) {
+  const eligible = pubs.filter((p): p is Publication & { T: number } => publicationSkipReason(p) === null);
+  if (use === "every") return eligible;
+  const by = new Map<string, (typeof eligible)[number]>();
+  for (const p of eligible) {
     const cur = by.get(p.key);
     if (!cur || (use === "first" ? p.T < cur.T : p.T > cur.T)) by.set(p.key, p);
   }
@@ -159,9 +197,14 @@ export function choosePublications(pubs: Publication[], use: Stage1Rules["use"])
 }
 
 export function runStage1(pubs: Publication[], r: Stage1Rules): { results: PubResult[]; summary: Stage1Summary; curve: CurvePoint[] } {
-  const results = choosePublications(pubs, r.use).map((p) => tradePublication(p, r)).sort((a, b) => a.pub.T - b.pub.T);
+  const selected = new Set(choosePublications(pubs, r.use));
+  const results = pubs.map((p) => selected.has(p) ? tradePublication(p, r) : emptyResult(p, publicationSkipReason(p) ?? "not_selected"))
+    .sort((a, b) => a.pub.date.localeCompare(b.pub.date) || (a.pub.T ?? 0) - (b.pub.T ?? 0) || a.pub.line - b.pub.line);
   const settled = results.filter((x) => x.status === "traded");
-  const skipped = { before_history: 0, no_book: 0, nothing_in_band: 0, unsettled: 0 };
+  const skipped = {
+    date_only: 0, unreliable_time: 0, report_day_reached: 0, unsupported_ladder: 0, before_history: 0, not_selected: 0,
+    no_book: 0, no_aligned_strikes: 0, nothing_in_band: 0, no_fill: 0, unsettled: 0,
+  };
   for (const x of results) if (x.status !== "traded") skipped[x.status]++;
   const cost = round2(settled.reduce((s, x) => s + x.cost, 0)), fees = round2(settled.reduce((s, x) => s + x.fees, 0));
   const payout = round2(settled.reduce((s, x) => s + (x.payout ?? 0), 0));
@@ -169,14 +212,16 @@ export function runStage1(pubs: Publication[], r: Stage1Rules): { results: PubRe
   const pnl = round2(payout - cost - fees);
   const curve: CurvePoint[] = [];
   let cum = 0;
-  for (const x of [...settled].sort((a, b) => (a.pub.settleTs ?? a.pub.T) - (b.pub.settleTs ?? b.pub.T))) {
+  const dated = settled.filter((x) => x.pub.settleTs !== null).sort((a, b) => a.pub.settleTs! - b.pub.settleTs!);
+  for (const x of dated) {
     cum = round2(cum + x.pnl!);
-    curve.push({ t: x.pub.settleTs ?? x.pub.T, pnl: x.pnl!, cum, label: x.pub.display });
+    curve.push({ t: x.pub.settleTs!, pnl: x.pnl!, cum, label: x.pub.display });
   }
   return {
     results, curve,
     summary: {
-      publications: results.length, traded: results.filter((x) => x.fills.length).length, settled: settled.length, skipped,
+      publications: results.length, eligible: selected.size + skipped.not_selected, selected: selected.size,
+      traded: settled.length + skipped.unsettled, settled: settled.length, skipped,
       cost, fees, payout, pnl, roi: cost + fees > 0 ? pnl / (cost + fees) : null,
       profitable: settled.filter((x) => x.pnl! > 0).length, losing: settled.filter((x) => x.pnl! < 0).length,
       contractHitRate: contracts ? settled.reduce((s, x) => s + x.legs.reduce((a, l) => a + (l.won ? l.contracts : 0), 0), 0) / contracts : null,

@@ -92,7 +92,7 @@ with tempfile.TemporaryDirectory() as t:
     check("COST open inherits fiscal, flagged", r["periodBasis"] == "fiscal_inferred" and "basis_inferred_from_settled_event" in r["parseFlags"])
     check("RIVN calendar-year company labeled", rows["KXRIVN-26OCTDELIV"]["matchKey"] == "RIVN|Deliveries|2026|Q3")
     r = rows["KXRIVN-27JANDELIV"]
-    check("annual stays UNLABELED", r["labelStatus"] == "UNLABELED" and r["matchKey"] is None)
+    check("full fiscal year uses Q0", r["labelStatus"] == "PROPOSED" and r["matchKey"] == "RIVN|Deliveries|2026|Q0")
     r = rows["KXZZZ-26MAYX"]
     check("unknown fiscal year end -> UNLABELED", r["labelStatus"] == "UNLABELED" and "unknown_fiscal_year_end" in r["parseFlags"])
     check("title/rules quarter clash -> UNLABELED", rows["KXRIVN-26AUGDELIV"]["labelStatus"] == "UNLABELED")

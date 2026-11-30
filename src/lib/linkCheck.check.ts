@@ -15,4 +15,7 @@ ok(checkLink(450, [400, 500].map((strike) => ({ strike, outcome: null })), null)
 ok(onStrikeScale(271e9, [200, 250, 300]) === 271, "Kalshi value on another scale is brought onto the strikes");
 ok(Math.abs(onStrikeScale(10.528, [10.3e9, 10.7e9])! - 10.528e9) < 1, "and the other direction");
 ok(checkLink(440, ladder(445), null).checked === 3, "a strike within 0.5% of A is not counted");
+const openStrikes = [{ strike: 1, outcome: null }];
+ok(checkLink(0, openStrikes, 0).verdict === "same", "a recorded zero is evidence");
+ok(checkLink(1, openStrikes, 0).verdict === "different", "zero settlement differs from a positive report");
 console.log("linkCheck.check: all passed");

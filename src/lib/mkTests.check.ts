@@ -1,6 +1,7 @@
 // Self-check for lib/mkTests.ts. Synthetic numbers only; reference values come from scipy run locally on invented data.
 // Run: npm run check:mktests (esbuild bundles this file and node runs it).
 import { aggregateContracts, type MkInput, directionTest, leadTimeLabel, leadTimeResults, pairedT, residuals, runMkTests, tCdf, tQuantile, wilcoxon } from "./mkTests";
+import { byPeriod, byVolume, perQuarter, summarize } from "./breakouts";
 
 const ok = (cond: boolean, what: string) => { if (!cond) throw new Error(`FAIL: ${what}`); };
 const near = (a: number | null, b: number, tol: number, what: string) => ok(a !== null && Math.abs(a - b) <= tol, `${what}: got ${a}, want ${b}`);
@@ -116,6 +117,33 @@ near(r0.errM, 6 / 104, 1e-12, "err_M"); near(r0.errK, -4 / 104, 1e-12, "err_K");
 near(r0.d, 4 / 104 - 6 / 104, 1e-12, "d = absErrK - absErrM"); near(r0.zA!, 0.8, 1e-12, "z_A"); near(r0.gapMK, 0.1, 1e-12, "gap_MK");
 near(r0.mMinusK, 6 / 104 - 4 / 104, 1e-12, "mMinusK = absErrM - absErrK");
 ok(r0.sgnM === 1 && r0.sgnA === 1 && r0.sgnC === -1, "direction signs");
+
+// K=0 is a valid estimate. The relative-to-K diagnostic alone is undefined.
+const zeroMarket = residuals([{ matchKey: "ZERO_K", tier: "T1", M: -3, C: null, K: 0, sigmaK: null, A: -2 }]);
+ok(zeroMarket.excluded.length === 0 && zeroMarket.rows[0].gapMK === null, "zero K enters paired accuracy");
+near(zeroMarket.rows[0].errM, -0.5, 1e-12, "signed error correctly represents a negative actual");
+
+// Consensus excludes late revisions without consensus from both sides of its comparison.
+const partialConsensus = runMkTests([
+  { matchKey: "PARTIAL", tier: "T1", M: 90, C: 95, K: 85, sigmaK: null, A: 100 },
+  { matchKey: "PARTIAL", tier: "T1", M: 100, C: null, K: 135, sigmaK: null, A: 100 },
+]);
+near(partialConsensus.groups[0].c.paired.meanD, 0.1, 1e-12, "consensus and Kalshi misses use identical publications");
+ok(partialConsensus.groups[0].c.direction.hits === 1, "consensus direction uses the same publications");
+
+// Headline and report breakouts reuse paired quarter errors and continuous elapsed timing.
+const paired = [
+  { matchKey: "VARYING", tier: "T1", M: 90, C: null, K: 105, sigmaK: null, A: 100, estimateTs: 0, reportTs: 14.5 * 86400 },
+  { matchKey: "VARYING", tier: "T1", M: 110, C: null, K: 105, sigmaK: null, A: 100, estimateTs: 0, reportTs: 30.5 * 86400 },
+] satisfies MkInput[];
+const obs = residuals(paired).rows.map((r) => ({ ...r, volume: 25 }));
+const headline = summarize(perQuarter(obs));
+near(headline.mErr, 0.1, 1e-12, "headline revising estimates average misses and do not cancel");
+near(headline.kErr, 0.05, 1e-12, "headline Kalshi miss");
+ok(headline.mCloser === 0, "headline names the same winner as detailed results");
+ok(byVolume(obs).groups.find((group) => group.summary.n > 0)?.summary.mCloser === 0, "volume groups retain paired quarter ranking");
+const breakout = byPeriod(obs);
+ok(breakout[1].quarters.n === 1 && breakout[2].quarters.n === 1, "fractional timing gaps enter a window");
 
 // Lead-time analysis uses the exact effective estimate timestamp and a public report timestamp;
 // it must not fall back to market close when the report time is unavailable.

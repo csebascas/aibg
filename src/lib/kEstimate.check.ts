@@ -36,6 +36,20 @@ ok(Math.abs(k.K! - estimateK(matched("a"), ladder(100, 5, 10, 0.99), new AuditLo
 ok(k.volume === 50 && k.flags.length === 0, "volume to t and no flags");
 ok(a.forKey("AAL|a|2026|Q3").some((r) => r.rule === "k_estimate") && a.forKey("AAL|a|2026|Q3").some((r) => r.rule === "sanity" && r.action === "COMPUTED"), "estimate audited, sanity passed");
 
+// Stale prices remain inspectable and cannot supply a second strike for either method.
+const staleLadder = ladder(100, 5, 10).map((leg, i) => ({
+  ...leg,
+  ticks: [{ ...leg.ticks[0], t: T - 24 * 3600 - (i === 0 ? 0 : 1) }, leg.ticks[1]],
+}));
+const staleFit = estimateK(matched("stale"), staleLadder, a);
+ok(!staleFit.snapshot.strikes[0].stale && staleFit.snapshot.strikes[1].stale, "24 hours inclusive, older prices flagged");
+ok(staleFit.K === null && staleFit.KMedianInterp === null, "one fresh strike cannot produce either estimate");
+const freshLadder = ladder(100, 5, 10);
+freshLadder[2].ticks[0].t = T - 24 * 3600 - 1;
+const freshFit = estimateK(matched("fresh"), freshLadder, a);
+ok(freshFit.fit.rows.length === 4 && !freshFit.fit.rows.some((r) => r.strike === 100), "stale strike is dropped before pooling and fitting");
+ok(freshFit.K !== null && freshFit.KMedianInterp !== null, "fresh strikes can still produce both estimates");
+
 // sanity flags: consensus 70 is far from K
 const far = estimateK(matched("b", 70), ladder(100, 5, 10), new AuditLog("t"));
 ok(far.flags.includes("SANITY_C") && !far.flags.includes("SANITY_RANGE"), "K far from C flagged");

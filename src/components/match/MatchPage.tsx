@@ -1,6 +1,7 @@
-import { useEffect, useMemo, useState } from "react";
+import { useEffect, useMemo, useRef, useState } from "react";
 import { type MatchIndex, loadMatchIndex } from "../../lib/matchIndex";
 import { type PipelineResult, runPipeline } from "../../lib/pipeline";
+import { comparisons, K_METHODS } from "../../lib/scoring";
 import { Backtest } from "./Backtest";
 import { Decisions, reviewTiers } from "./Decisions";
 import { AutoLinked, BlockedList, Funnel, funnelKeys } from "./Funnel";
@@ -17,7 +18,7 @@ import "./match.css";
 // Bump when a browser-resident result must be recomputed after a pipeline or
 // public-data correction.  Uploads are deliberately memory-only, so HMR keeps
 // the source text but would otherwise also keep a misleading old result.
-const ANALYSIS_REVISION = "2026-11-13-match-coverage-reconciliation";
+const ANALYSIS_REVISION = "2026-11-30-fresh-price-accuracy";
 
 type BaselineAudit = {
   expectedContractQuarters: number;
@@ -35,6 +36,7 @@ export function MatchPage() {
   const [fileText, setFileText] = useState<string | null>(null);
   const [runIndexBuiltAt, setRunIndexBuiltAt] = useState<string | null>(null);
   const [runRevision, setRunRevision] = useState<string | null>(null);
+  const scoringRequest = useRef(0);
   const [busy, setBusy] = useState(false);
   const [err, setErr] = useState<string | null>(null);
   const [contractKey, setContractKey] = useState<string | null>(null);
@@ -44,6 +46,11 @@ export function MatchPage() {
   const [baseline, setBaseline] = useState<BaselineAudit | null>(null);
   const [tab, setTab] = useState<Tab>("results");
   const [reviewer, setReviewer] = useState("");
+  const tabButtons = useRef(new Map<Tab, HTMLButtonElement>());
+  const selectTab = (next: Tab) => {
+    setTab(next);
+    tabButtons.current.get(next)?.focus();
+  };
 
   useEffect(() => {
     let live = true;
@@ -58,15 +65,17 @@ export function MatchPage() {
   }, []);
 
   const score = async (name: string, text: string, nextIndex: MatchIndex) => {
+    const request = ++scoringRequest.current;
     setBusy(true); setErr(null);
     try {
       const result = await runPipeline(text, nextIndex);
+      if (request !== scoringRequest.current) return;
       const updates = new Map<string, number>();
       for (const row of result.rows) if (row.status === "scored" && row.k) updates.set(row.key, (updates.get(row.key) ?? 0) + 1);
       const richest = [...updates.entries()].sort((a, b) => b[1] - a[1])[0]?.[0] ?? null;
       setRes(result); setFileName(name); setFileText(text); setRunIndexBuiltAt(nextIndex.builtAt); setRunRevision(ANALYSIS_REVISION); setContractKey(richest); setExcludedKeys(new Set());
-    } catch (e) { setErr(e instanceof Error ? e.message : "The run failed."); }
-    finally { setBusy(false); }
+    } catch (e) { if (request === scoringRequest.current) { setErr(e instanceof Error ? e.message : "The run failed."); setRes(null); } }
+    finally { if (request === scoringRequest.current) setBusy(false); }
   };
 
   const onFile = async (name: string, text: string) => {
@@ -96,28 +105,49 @@ export function MatchPage() {
   const funnel = useMemo(() => (res && index ? funnelKeys(res, index) : []), [res, index]);
   const sameQuarter = useMemo(() => new Set(funnel.filter((k) => k.quarterOnKalshi && !k.linked).map((k) => k.key)), [funnel]);
   const likely = useMemo(() => (res ? [...reviewTiers(res).entries()].filter(([, t]) => t === "likely").length : 0), [res]);
-  const linkRows = useLinkChecks(res);
+  const linkRows = useLinkChecks(res, method);
   const suspects = useMemo(() => suspectKeys(linkRows), [linkRows]);
   const suspectsIn = suspects.filter((k) => !excludedKeys.has(k));
+  const activeContractKey = useMemo(() => {
+    if (!res || tab !== "contracts") return null;
+    const counts = new Map<string, number>();
+    for (const {row} of comparisons(res, method)) counts.set(row.key, (counts.get(row.key) ?? 0) + 1);
+    if (contractKey && counts.has(contractKey)) return contractKey;
+    return [...counts.entries()].sort((a, b) => b[1] - a[1])[0]?.[0] ?? null;
+  }, [res, tab, method, contractKey]);
   const toggleExcluded = (key: string) => setExcludedKeys((old) => { const next = new Set(old); next.has(key) ? next.delete(key) : next.add(key); return next; });
   const needFile = <section className="card card-pad"><p className="muted">Choose an M Science file above first.</p></section>;
 
   return <div className="mt">
     <Upload index={index} indexState={indexState} busy={busy} fileName={fileName} onFile={onFile} onRerun={rerun} />
     {err && <div className="mt-warn"><b>The run stopped.</b> {err}</div>}
-    <nav className="tabs mt-tabs" role="tablist" aria-label="Sections">
-      {TABS.map((t) => <button key={t.id} role="tab" className="tab" aria-selected={tab === t.id} onClick={() => setTab(t.id)}>{t.label}{t.id === "matching" && res && (suspectsIn.length > 0 || likely > 0) && <span className="count">{suspectsIn.length > 0 ? `${suspectsIn.length} wrong links?` : `${likely} to check`}</span>}</button>)}
-    </nav>
+    <div className="tabs mt-tabs" role="tablist" aria-label="Sections" onKeyDown={(e) => {
+      const i = TABS.findIndex((t) => t.id === tab);
+      const last = TABS.length - 1;
+      const next = e.key === "Home" ? 0 : e.key === "End" ? last :
+        e.key === "ArrowLeft" ? (i + last) % TABS.length : e.key === "ArrowRight" ? (i + 1) % TABS.length : null;
+      if (next === null) return;
+      e.preventDefault();
+      selectTab(TABS[next].id);
+    }}>
+      {TABS.map((t) => <button key={t.id} type="button" id={`tab-${t.id}`} ref={(button) => { if (button) tabButtons.current.set(t.id, button); else tabButtons.current.delete(t.id); }} role="tab" className="tab" aria-controls={`panel-${t.id}`} tabIndex={tab === t.id ? 0 : -1} aria-selected={tab === t.id} onClick={() => setTab(t.id)}>{t.label}{t.id === "matching" && res && (suspectsIn.length > 0 || likely > 0) && <span className="count">{suspectsIn.length > 0 ? `${suspectsIn.length} wrong links?` : `${likely} to check`}</span>}</button>)}
+    </div>
+    {TABS.filter((t) => t.id !== tab).map((t) => <div key={t.id} id={`panel-${t.id}`} role="tabpanel" aria-labelledby={`tab-${t.id}`} hidden />)}
+    <div id={`panel-${tab}`} role="tabpanel" aria-labelledby={`tab-${tab}`} tabIndex={0}>
+    {res && (tab === "results" || tab === "contracts") && <div className="mt-row mt-method-control" role="group" aria-label="Kalshi estimate method">
+      <span className="muted">Kalshi estimate</span>
+      <span className="seg">{K_METHODS.map((m) => <button key={m.id} type="button" aria-pressed={method === m.id} onClick={() => setMethod(m.id)}>{m.label}</button>)}</span>
+    </div>}
     {tab === "results" && (res ? <>
-      {suspectsIn.length > 0 && <div className="mt-warn"><b>{suspectsIn.length} linked contract-quarters look like wrong links</b> (Kalshi settled against M Science&rsquo;s own reported number), and they are still in these numbers. <button className="btn" onClick={() => setTab("matching")}>Review them</button> <button className="btn" onClick={() => setExcludedKeys((old) => new Set([...old, ...suspectsIn]))}>Leave them out</button></div>}
+      {suspectsIn.length > 0 && <div className="mt-warn"><b>{suspectsIn.length} linked contract-quarters may use different measures or units.</b> Their settlement data disagrees with the reported value. <button className="btn" onClick={() => selectTab("matching")}>Review them</button> <button className="btn" onClick={() => setExcludedKeys((old) => new Set([...old, ...suspectsIn]))}>Leave them out</button></div>}
       <Headline res={res} method={method} excluded={excludedKeys} />
       <details className="mt-advanced"><summary>Detailed checks: significance tests, leaving contracts out, every contract&rsquo;s numbers</summary>
-        <Results res={res} split={split} onSplit={setSplit} method={method} onMethod={setMethod} onTrace={() => undefined} onDrill={(k) => { setContractKey(k); setTab("contracts"); }} traceKey={contractKey ?? ""} excludedKeys={excludedKeys} onToggleExcluded={toggleExcluded} onExcludeKeys={(keys) => setExcludedKeys((old) => new Set([...old, ...keys]))} onRestoreAll={() => setExcludedKeys(new Set())} />
+        <Results res={res} split={split} onSplit={setSplit} method={method} onDrill={(k) => { setContractKey(k); selectTab("contracts"); }} traceKey={contractKey ?? ""} excludedKeys={excludedKeys} onToggleExcluded={toggleExcluded} onExcludeKeys={(keys) => setExcludedKeys((old) => new Set([...old, ...keys]))} onRestoreAll={() => setExcludedKeys(new Set())} />
       </details>
     </> : needFile)}
     {tab === "contracts" && (res ? <section className="mt-workspace" aria-label="Contract-quarter explorer">
-      <ContractWorkbench res={res} selectedKey={contractKey} onOpen={setContractKey} />
-      {contractKey ? <ContractQuarterDetail key={contractKey} res={res} contractKey={contractKey} method={method} onTrace={() => undefined} /> : <aside className="mt-inspector-empty"><h3>Pick a contract-quarter</h3><p>See each M Science estimate next to Kalshi at that moment, and rebuild every number by hand.</p></aside>}
+      <ContractWorkbench res={res} method={method} selectedKey={activeContractKey} onOpen={setContractKey} />
+      {activeContractKey ? <ContractQuarterDetail key={activeContractKey} res={res} contractKey={activeContractKey} method={method} /> : <aside className="mt-inspector-empty"><h3>No scored contract-quarters</h3><p>Choose another Kalshi estimate method to see whether it has usable prices.</p></aside>}
     </section> : needFile)}
     {tab === "matching" && (res && index ? <>
       <LinkReview rows={linkRows} excluded={excludedKeys} onToggle={toggleExcluded} onExclude={(keys) => setExcludedKeys((old) => new Set([...old, ...keys]))} name={reviewer} onChanged={rerun} />
@@ -128,8 +158,9 @@ export function MatchPage() {
       {baseline && <p className="muted">Reference list from the PM review: {baseline.approvedMappings} of {baseline.expectedContractQuarters} contract-quarters have an approved Kalshi event.</p>}
     </> : needFile)}
     {tab === "backtest" && (res ? <Backtest res={res} excluded={excludedKeys} /> : needFile)}
-    {tab === "report" && (res ? <Report res={res} method={method} excluded={excludedKeys} funnel={funnel} likely={likely} suspects={suspectsIn.length} /> : needFile)}
+    {tab === "report" && (busy || indexState !== "ready" ? <p role="status">A completed run with the current index is required for export.</p> : res ? <Report res={res} method={method} excluded={excludedKeys} funnel={funnel} likely={likely} suspects={linkRows === null ? null : suspectsIn.length} analysisRevision={ANALYSIS_REVISION} indexBuiltAt={runIndexBuiltAt ?? "unavailable"} /> : needFile)}
     {tab === "method" && <Method />}
+    </div>
   </div>;
 }
 

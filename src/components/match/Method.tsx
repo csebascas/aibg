@@ -1,73 +1,67 @@
 import { DEFAULT_THRESHOLDS } from "../../lib/audit";
 import { DEFAULT_RULES } from "../../lib/backtest";
+import { LEAD_TIME_WINDOWS } from "../../lib/mkTests";
+import { MIN_REPORT_QUARTERS } from "../../lib/scoring";
 import { NEAR_CLOSE_HOURS } from "../../lib/select";
 
-// Every rule and formula the page uses, in order, with the numbers it uses. The long version with the change log
-// is docs/METHODOLOGY.md; keep both in step.
-
-const th = DEFAULT_THRESHOLDS, r = DEFAULT_RULES;
+const th = DEFAULT_THRESHOLDS, rules = DEFAULT_RULES;
 
 export function Method() {
   return <section className="card card-pad mt-method" aria-labelledby="method-title">
-    <h3 id="method-title">How it&rsquo;s calculated</h3>
-    <p>Everything runs on this machine. The M Science file is read in this tab and never sent anywhere. Kalshi data is public.</p>
+    <h3 id="method-title">Research methods</h3>
+    <p>For each linked company metric and fiscal period, the study compares M Science and Kalshi forecasts against the reported outcome. A separate historical simulation asks what the specified trading rules would have earned with the order books available.</p>
 
-    <h4>1. Link each M Science estimate to one Kalshi event</h4>
-    <p>Same ticker → same fiscal year and quarter → same metric. Shorthand is spelled out first (subs = subscribers, GMV = gross merchandise value) and plurals made singular. It links automatically when:</p>
+    <h4>1. Matching and coverage</h4>
+    <p><b>Matching variables</b> · company ticker, metric definition, fiscal year, fiscal quarter and units. A full fiscal year uses quarter 0. A publication is one forecast update. A contract-quarter groups updates about the same metric and fiscal period.</p>
+    <p>The matcher uses approved mappings and can extend a reviewed series to another period. It also checks for a unique exact phrase, a clear wording match, or a unique ladder consistent with the wording and the forecast range. Ambiguous cases require review. Matching counts include links with insufficient prices or outcomes for scoring.</p>
     <ul>
-      <li>the wording is the same as Kalshi&rsquo;s, or</li>
-      <li>the wording is near-identical (≥ 80% of words shared, well ahead of any other event), or</li>
-      <li>it is the only ladder that quarter whose strikes surround the consensus number, and ≥ 60% of words are shared.</li>
-    </ul>
-    <p>Same idea, different words count as the same (SSS = comps = same-store = identical sales; Y/Y = change = growth; &ldquo;excl. fuel&rdquo; = &ldquo;without fuel&rdquo;). A % metric never links to a count or dollar ladder, even when approved. An automatic link must be the company&rsquo;s best-fitting metric for that event (the company total, not one brand&rsquo;s figure). Words that change the meaning (US vs global, adjusted, net, gross, online vs store…) block automatic links. Full-year numbers match Kalshi&rsquo;s yearly markets. Events one quarter either side (fiscal vs calendar labels) are only suggested, never linked. Everything else waits for a person in the Matching tab, and every automatic link is listed there to spot-check. No AI is used to link contracts.</p>
-    <p>Safety checks, any of which stops the link:</p>
-    <ul>
-      <li>Kalshi&rsquo;s report or settlement is {th.fiscalWindowDays[0]}–{th.fiscalWindowDays[1]} days after the quarter ends (catches fiscal vs calendar quarter mix-ups).</li>
-      <li>The estimate is not within {NEAR_CLOSE_HOURS} hours of Kalshi closing (the company may already have reported). Date-only rows skip this; they are priced the evening before.</li>
-      <li>The estimate is in the same range as Kalshi&rsquo;s strikes (catches thousands vs millions).</li>
-      <li>One estimate ↔ one Kalshi event.</li>
+      <li>For a trusted period end and an available company report or settlement date, the interval must fall within {th.fiscalWindowDays[0]} to {th.fiscalWindowDays[1]} days. The company report date takes precedence.</li>
+      <li>Reliable timestamps must precede market close by more than {NEAR_CLOSE_HOURS} hours. Date-only and unverified timestamps use the close itself as the cutoff.</li>
+      <li>Unit and strike-range checks flag likely mismatches. The settlement review compares the reported value with the available resolved strikes. Flagged links remain visible until a reviewer excludes or rejects them.</li>
     </ul>
 
-    <h4>2. The moment we read Kalshi</h4>
-    <p>The estimate&rsquo;s own time. If the file only has a date, 23:59 New York time the day before. Only prices at or before that moment are used; the code stops if a later one slips in.</p>
-
-    <h4>3. Kalshi&rsquo;s price for each &ldquo;above X?&rdquo; strike</h4>
-    <code className="mt-eq">price = (best bid + best ask) ÷ 2 if the gap is ≤ {th.spreadCapCents}¢, otherwise the last trade</code>
-    <p>A price older than {th.staleHours} hours is marked stale. If most strikes are stale the ladder is flagged.</p>
-
-    <h4>4. Kalshi&rsquo;s number (K)</h4>
-    <p>Each price is the market&rsquo;s chance the reported number lands above that strike. Chances must fall as the strike rises; out-of-order ones are averaged with their neighbours (weighted by volume) and kept between 1% and 99%. K is where that ladder crosses 50%:</p>
-    <code className="mt-eq">K = lower strike + (chance at lower − 50%) ÷ (chance at lower − chance at upper) × (upper strike − lower strike)</code>
-    <p>Option in Detailed checks: the centre of a bell curve fitted to the ladder instead.</p>
-
-    <h4>5. Who was closer</h4>
-    <code className="mt-eq">off by = |forecast − reported| ÷ |reported|</code>
-    <code className="mt-eq">difference = M Science off by − Kalshi off by   (below 0 = M Science closer)</code>
-    <p>All estimates for one contract-quarter are averaged into one result, so a company updated four times does not count four times.</p>
-
-    <h4>6. Right side of Kalshi</h4>
-    <code className="mt-eq">right side if (M − K) and (reported − K) have the same sign</code>
-    <p>Ties are left out. The p-value is the chance of a result at least this far from 50% if each call were a coin flip (exact binomial). Under 0.05 = unlikely to be luck. Under 30 contract-quarters = a hint, not a result.</p>
-
-    <h4>7. Timing and volume groups</h4>
-    <p>Timing: 90–31, 30–15 and 14–3 days before the report date. Volume: thirds of this file&rsquo;s contract-quarters by contracts traded on the whole ladder before the estimate.</p>
-
-    <h4>8. Backtest (Stage 1: all-in rules)</h4>
+    <h4>2. Estimate the Kalshi forecast</h4>
+    <p>A strike is the threshold in an “above” contract. A ladder groups contracts on the same outcome at different thresholds. Their prices give an estimate of how likely the reported value is to exceed each threshold.</p>
     <ol>
-      <li>For each strike: estimate above it → buy YES; below it → buy NO; equal → skip.</li>
-      <li>Use the Kalshi order book at the estimate&rsquo;s moment (the newest snapshot before it, at most {r.maxBookAgeHours} h old). Buying NO at q¢ = selling YES at (100 − q)¢.</li>
-      <li>Buy the cheapest offers across all those strikes first (best payout per dollar) until the money for that estimate (default ${r.budget.toLocaleString()}) runs out.</li>
-      <li>Skip any offer at or below {r.minPx}¢ or at or above {r.maxPx}¢ (agreed Nov 24; 20–80¢ also available).</li>
-      <li>Hold to settlement. A contract pays $1 if its side wins, else $0. Kalshi&rsquo;s own result is used; if missing, the reported number.</li>
+      <li><b>Set the observation cutoff.</b> Use the supplied time. For date-only rows, use 23:59 New York time on the preceding day. Raw export times are proxies for publication.</li>
+      <li><b>Select one price per strike.</b> At or before the cutoff, use the latest two-sided quote's midpoint when its spread is at most {th.spreadCapCents}¢. Otherwise use the latest trade.</li>
+      <li><b>Exclude stale and missing prices.</b> Remove prices more than {th.staleHours} hours old. At least two strike prices must remain.</li>
+      <li><b>Pool adjacent strikes where prices rise.</b> A higher threshold should be harder to exceed. Replace inconsistent groups with their weighted average, using cumulative contracts traded as weights with a minimum of one. Bound the result to 1–99¢.</li>
+      <li><b>Read the forecast.</b> The default interpolates where the cleaned ladder crosses 50%. The distribution mean uses the center of a fitted normal curve.</li>
     </ol>
-    <code className="mt-eq">fee per fill = round up to the cent of {r.feeRate} × contracts × price × (1 − price)</code>
-    <code className="mt-eq">profit = payouts − amount paid − fees</code>
-    <p>Not in yet: the deck&rsquo;s 2σ stop (σ still to be defined; the price band stands in) and Stage 2 (trust weight w, ¼ Kelly), deferred on Nov 24. The backtest does not lower the order book after our own buys, and treats each estimate as having fresh money.</p>
 
-    <h4>9. Data</h4>
+    <h4>3. Compare forecast errors</h4>
+    <ol>
+      <li>Keep an update when both forecasts are available and the reported value is finite and nonzero. A Kalshi forecast of zero qualifies.</li>
+      <li>For each forecaster, divide the absolute difference from the reported value by the magnitude of that value and multiply by 100.</li>
+      <li>Average each forecaster's errors across the same updates within a contract-quarter. Give each quarter equal weight.</li>
+      <li>Subtract Kalshi's error from M Science's error. The difference is in percentage points. Negative values favor M Science.</li>
+    </ol>
+    <p>For the consensus comparison, calculate both consensus and Kalshi errors on the subset of updates with consensus available.</p>
+
+    <h4>4. Uncertainty and direction</h4>
+    <p><b>n</b> counts contributing contract-quarters. The paired t-test evaluates a mean difference of zero and supplies a 95% confidence interval. The signed-rank test compares paired differences using their ranks.</p>
+    <p>For the direction check, measure how far the M Science forecast and the reported value are above or below the Kalshi forecast. Divide both signed gaps by the magnitude of the reported value and average each gap within the quarter. Matching signs count as hits. Ties are omitted. The two-sided binomial test compares the resulting hit rate to 50%. A p-value measures how extreme the observations are under the test assumptions. Multiple metrics from one company can be related, and subgroup comparisons are exploratory.</p>
+
+    <h4>5. Timing and volume</h4>
+    <p><b>Lead time</b> is the elapsed time from the market observation cutoff to midnight UTC on the indexed public report day. Window labels in days are {LEAD_TIME_WINDOWS.map((w) => w.label).join(", ")}. Fractional days fall in the window above each shared boundary. A quarter contributes once to each window in which it has eligible observations.</p>
+    <p><b>Volume</b> counts contracts traded across the ladder through that cutoff. The headline ranks quarters into thirds by their average volume. The detailed high-volume analysis uses publication volumes above the batch median and groups quarters by their publication tags.</p>
+
+    <h4>6. Historical trading simulation</h4>
     <ul>
-      <li><b>Kalshi prices:</b> Kalshi&rsquo;s free public API, one row per minute with best bid/ask, trades and volume.</li>
-      <li><b>Kalshi order books:</b> Predexon. Checked Nov 27 on six KPI ladders from busy (Tesla) to tiny ($515 traded): full books for all. History starts <b>Jan 8 2026</b>, so earlier estimates cannot be backtested. The order-book endpoint is free on every plan; the $49/month Dev plan only makes the pull faster (20 vs 1 request per second).</li>
+      <li><b>Require a verified publication time.</b> Start with linked updates on above-threshold markets. If the report day is known, require publication before midnight UTC on that day.</li>
+      <li><b>Read the book.</b> Use the newest stored snapshot at or before publication, within {rules.maxBookAgeHours} hours.</li>
+      <li><b>Choose a side.</b> Buy YES when the forecast exceeds the strike and NO when it falls below. Skip equal values.</li>
+      <li><b>Simulate purchases.</b> The default takes the cheapest available offers strictly between {rules.minPx}¢ and {rules.maxPx}¢, with a fresh ${rules.budget.toLocaleString()} per update including fees.</li>
+      <li><b>Charge fees.</b> Multiply {Math.round(rules.feeRate * 100)}% by the number bought, the price in dollars, and one minus that price. Round each purchase fee up to a cent.</li>
+      <li><b>Measure returns.</b> Use Kalshi settlements or infer the outcome from the reported value. Divide net profit by purchase cost plus fees across updates whose purchases all resolved.</li>
     </ul>
+    <p>Historical snapshots approximate fills. The simulation reuses observed liquidity. Alternative price bands and publication choices are tested on the same historical sample.</p>
+
+    <h4>7. Exclusions and exports</h4>
+    <p>Leaving out a contract-quarter changes accuracy, the backtest, and the report. You can still inspect that quarter in Contracts. The PDF uses the selected Kalshi method across all tiers. The findings JSON uses the detailed Results group. Both exports show counts and withhold performance for groups below {MIN_REPORT_QUARTERS} contributing contract-quarters.</p>
+
+    <h4>8. Data sources</h4>
+    <p><b>Forecasts and outcomes</b> come from the locally selected M Science file. <b>Market data</b> comes from the local Kalshi contract store. It contains contract terms, minute quotes and trades, and available historical order books from Predexon. Coverage depends on the local snapshot. The backtest uses an order-book history cutoff of January 8, 2026.</p>
   </section>;
 }

@@ -1,5 +1,7 @@
 # Liquidity-aware portfolio strategy dashboard
 
+> Historical design or implementation plan. See the [current Match & Test methodology](../../METHODOLOGY.md) for the shipped workflow, timing windows, trading simulation, and exports.
+
 ## Intent
 
 Give a research user a single, honest view of whether M Science's proprietary

@@ -1,5 +1,7 @@
 # Lead-Time Accuracy and Contract Coverage Implementation Plan
 
+> Historical design or implementation plan. See the [current Match & Test methodology](../../METHODOLOGY.md) for the shipped workflow, timing windows, trading simulation, and exports.
+
 > **For agentic workers:** REQUIRED SUB-SKILL: Use superpowers:subagent-driven-development (recommended) or superpowers:executing-plans to implement this plan task-by-task. Steps use checkbox (`- [ ]`) syntax for tracking.
 
 **Goal:** Add statistically fair report-relative accuracy analysis and a reproducible audit that verifies Cloudflare R2 contains all currently discoverable eligible Kalshi quarterly KPI contracts.

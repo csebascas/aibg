@@ -29,7 +29,7 @@ export function Trace({ res, keyText, onKey }: { res: PipelineResult; keyText: s
       {keyText.trim() !== "" && !recs.length && <p className="muted" style={{ marginTop: 8 }}>Nothing logged for that key. Check the spelling: keys are compared after trimming spaces, upper-casing the ticker and ignoring case in the metric, nothing more.</p>}
       {prow && (
         <>
-          <HowWeGotK row={prow} res={res} defaultOpen />
+          <HowWeGotK row={prow} defaultOpen />
           <div className="mt-two" style={{ marginTop: 10 }}><PdfChart row={prow} /><AtThatMoment row={prow} /></div>
         </>
       )}

@@ -13,7 +13,7 @@ import type { KMethod } from "./Results";
 
 const H = 320, PAD = { l: 46, r: 18, t: 14, b: 34 };
 
-export function LadderDrill({ row, res, method, onClose, embedded = false }: { row: PipelineRow; res: PipelineResult; method: KMethod; onClose: () => void; embedded?: boolean }) {
+export function LadderDrill({ row, method, onClose, embedded = false }: { row: PipelineRow; res: PipelineResult; method: KMethod; onClose: () => void; embedded?: boolean }) {
   const ref = useRef<HTMLDivElement>(null);
   const w = useWidth(ref);
   const [hov, setHov] = useState<number | null>(null);
@@ -86,7 +86,7 @@ export function LadderDrill({ row, res, method, onClose, embedded = false }: { r
       <AtThatMoment row={row} method={method} />
       </div>
       <PdfChart row={row} />
-      <HowWeGotK row={row} res={res} />
+      <HowWeGotK row={row} method={method} />
     </div>
   );
 }

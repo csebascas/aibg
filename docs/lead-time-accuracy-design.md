@@ -1,5 +1,7 @@
 # Lead-Time Accuracy and Contract-Coverage Design
 
+> Historical design or implementation plan. See the [current Match & Test methodology](METHODOLOGY.md) for the shipped workflow, timing windows, trading simulation, and exports.
+
 ## Intent
 
 Determine whether M Science has a measurable accuracy advantage over the

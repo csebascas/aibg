@@ -91,20 +91,20 @@ def local_files() -> dict:
     out = {}
     for meta in cs.PUBLIC.glob("*/*/meta.json"):
         venue, cid = meta.parts[-3], meta.parts[-2]
-        if venue not in VENUES:
+        if venue not in VENUES or not meta.is_file() or meta.resolve() != meta:
             continue
         ticker = (json.loads(meta.read_text()).get("ticker") or "").upper()
         if not TICKER.match(ticker):
             print(f"skip {venue}/{cid} (meta.json has no usable ticker: {ticker!r})")
             continue
         book = meta.parent / "book.json"
-        has_book = venue == "kalshi" and book.exists() and is_book(book)
+        has_book = venue == "kalshi" and book.is_file() and book.resolve() == book and is_book(book)
         if venue == "kalshi" and book.exists() and not has_book:
             print(f"skip {venue}/{cid}/book.json (not a Predexon order-book file)")
         # Price evidence is either the minute prices or the order book. A Kalshi market with a book but no
         # stored minutes (meta says nPoints 0) is still shared, so teammates get its book.
         paths = {name: meta.parent / name for name in SYNCED if name != "prices.parquet" or (meta.parent / name).exists() or not has_book}
-        if not all(path.exists() for path in paths.values()):
+        if not all(path.is_file() and path.resolve() == path for path in paths.values()):
             continue
         for name, path in paths.items():
             out[f"{PREFIX}{venue}/{ticker}/{cid}/{name}"] = path

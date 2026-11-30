@@ -3,6 +3,8 @@ import { Phi } from "./distribution";
 import type { IndexRow, MatchIndex } from "./matchIndex";
 import type { LadderTicks } from "./prices";
 import { runPipeline } from "./pipeline";
+import { comparisonInputs, comparisons, observations } from "./scoring";
+import { runMkTests } from "./mkTests";
 
 const ok = (c: boolean, what: string) => { if (!c) throw new Error(`FAIL: ${what}`); };
 const strikes = [90, 95, 100, 105, 110];
@@ -79,10 +81,37 @@ const revisions = [
   "AAA|Sales|2026|Q3,2026-09-30,END_OF_QUARTER,2026-10-21 14:00,101,99,103,USD,T1",
 ].join("\n");
 const revisionResult = await runPipeline(revisions, index, {
-  loadTicks: async (event) => { revisionCalls++; return ladder(mu[event.eventTicker], 5, vols[event.eventTicker]); },
+  loadTicks: async (event) => {
+    revisionCalls++;
+    return ladder(mu[event.eventTicker], 5, vols[event.eventTicker]).map((leg) => ({
+      ...leg, ticks: [...leg.ticks, { ...leg.ticks[0], t: T + 23 * 3600 }],
+    }));
+  },
 });
 ok(revisionResult.counts.scored === 2, "two separately timestamped revisions are both scored");
 ok(revisionCalls === 1, "one ladder read is shared by all revisions of an event");
+
+const methodSample = await runPipeline([
+  hdr,
+  line("AAA|Sales|2026|Q3", 101, 99, "103"),
+  line("BBB|Sales|2026|Q3", 101, 99, "103"),
+  line("EEE|Sales|2026|Q3", 101, 99, "0"),
+].join("\n"), index, {
+  loadTicks: async ({ ticker }) => ticker === "AAA"
+    ? strikes.map((strike) => ({ marketTicker: `m-${strike}`, strike, ticks: [{ t: T - 7200, p: 0.5, bid: 0.49, ask: 0.51, vol: 10, oi: 10 }] }))
+    : ladder(ticker === "BBB" ? 130 : 101, 20, 20),
+});
+ok(methodSample.rows[0].status === "scored" && methodSample.rows[0].k!.K === null, "threshold-only market is structurally scored");
+ok(methodSample.rows[1].status === "scored" && methodSample.rows[1].k!.KMedianInterp === null, "mean-only market is structurally scored");
+ok(methodSample.rows[2].status === "unscorable", "zero actual has explicit status");
+for (const [method, ticker] of [["median", "AAA"], ["pdf", "BBB"]] as const) {
+  const detailed = runMkTests(comparisonInputs(methodSample, method));
+  const selected = comparisons(methodSample, method);
+  const headline = observations(methodSample, method);
+  ok(detailed.rows.length === 1 && selected.length === 1 && headline.length === 1, `${method} same scope across results surfaces`);
+  ok(detailed.rows[0].matchKey.startsWith(ticker) && detailed.rows[0].absErrK === selected[0].score.absErrK, `${method} pairs with its own selected Kalshi estimate`);
+  ok(comparisons(methodSample, method, new Set([selected[0].row.key])).length === 0, "manual exclusion reaches shared observations");
+}
 
 // header-only problem: every line rejected, nothing thrown
 const bad = await runPipeline("a,b\n1,2\n3,4", index, { loadTicks });

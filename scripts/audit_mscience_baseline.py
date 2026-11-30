@@ -93,7 +93,12 @@ def main() -> None:
     index = json.loads(INDEX.read_text())["rows"]
     report = audit(index)
     args.output.parent.mkdir(parents=True, exist_ok=True)
-    args.output.write_text(json.dumps(report, indent=2) + "\n")
+    public = (ROOT / "public").resolve()
+    if args.output.resolve().is_relative_to(public):
+        report_for_disk = {k: report[k] for k in ("approvedMappings", "expectedContractQuarters")}
+    else:
+        report_for_disk = report
+    args.output.write_text(json.dumps(report_for_disk, indent=2) + "\n")
     print(f"{report['approvedMappings']}/{report['expectedContractQuarters']} PM-reviewed contract-quarters approved; {report['withReportedOutcome']} have reported outcomes; {report['withoutReportedOutcome']} do not")
     if args.check and report["missingMappings"]:
         raise SystemExit(1)

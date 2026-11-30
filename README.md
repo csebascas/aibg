@@ -1,8 +1,12 @@
-# Prediction Market Data Explorer
+# M Science × Kalshi research dashboard
 
-Local website for comparing **Polymarket and Kalshi data sources**, browsing the contracts the client cares about, and sizing how much usable data we have for the earnings-prediction study.
+**Match & Test** compares M Science and Kalshi forecasts against reported company metrics. The study matches each forecast update to a Kalshi event, estimates what the market implied at the observation time, and averages the two forecasters’ errors within each company-metric fiscal period. A separate backtest simulates trades on eligible updates using historical order books.
 
 Runs only on your machine (`127.0.0.1`). Client data stays local. Pulled public market data (the contract store) is git-ignored and shared through the team's Cloudflare R2 bucket: `python scripts/sync_store.py pull` / `push` (keys in `.env`, see the script).
+
+Keep the original M Science files, crosswalk, and internal exports in a private local folder. Match & Test reads the selected file into the tab's memory. Downloads are local files and follow your browser's download settings. The PDF and findings JSON contain aggregate data. Contract detail, the review index, and audit exports can contain private values, reviewer details, or row-level diagnostics.
+
+`npm run build` and `npm run desktop:build` package an explicit list of market inputs and a copy of the match index with allowed M Science metric labels and match statuses. The packaged index omits reviewer names, review timestamps, and notes. The baseline shows two aggregate counts. Regenerate any older build before sharing, and run `npm run check:distribution` to verify the packaging rule with synthetic data. Use `chmod 600 .env` for an existing local credentials file.
 
 ## Quick start
 
@@ -12,13 +16,7 @@ npm run dev
 # open http://127.0.0.1:5173
 ```
 
-To load all ~1,400 Polymarket earnings markets into the "Earnings markets" tab:
-
-```bash
-pip install -r scripts/requirements.txt
-python scripts/fetch_markets.py
-# refresh the page
-```
+When the dashboard opens, choose a local M Science CSV or TSV. The study accepts a raw export or a study-format file with one row per forecast update. Raw export timestamps are used as proxies in the accuracy study. Backtesting requires a study-format file with verified publication times. The matching workflow needs a local contract store and match index. With the market data available, build a missing index with `python scripts/kalshi_index.py build`. Use `python scripts/kalshi_index.py update` to refresh an existing index and preserve reviews.
 
 ## Kalshi contract coverage and shared R2 store
 
@@ -27,35 +25,38 @@ Before claiming the shared bucket has every currently discoverable quarterly Kal
 ```bash
 python scripts/sync_store.py pull --venue kalshi
 python scripts/audit_kalshi_contract_coverage.py --check
-# fetch only the series/events named in coverage_audit.json, then rebuild the index
+# If the audit reports gaps, fetch the indicated series/events and update the index
 python scripts/kalshi_index.py update
-python scripts/audit_kalshi_contract_coverage.py --check
 python scripts/sync_store.py push --venue kalshi --dry-run
 python scripts/sync_store.py push --venue kalshi
+python scripts/audit_kalshi_contract_coverage.py --check
 ```
 
 The audit checks public Kalshi IDs and the allowed `meta.json`, `raw.json`, and `prices.parquet` files only. It never reads or uploads M Science data. A clean final `--check` is the evidence that R2 is complete for the current discoverable universe.
 
-## Tabs
+## Research workflow
 
-| Tab | What it's for |
+| View | What it measures |
 |---|---|
-| **Settings ⚙ › Data sources** | All 14 sources in one table. Sort (shift-click for tie-breakers), filter by venue, price, format and must-have features, expand rows for pros/cons, compare up to 4 side by side. |
-| **Settings ⚙ › History coverage** | How far back each source goes, against earnings seasons. |
-| **Contracts** | Which contract types (EPS, call mentions, KPIs, M&A, launches, CPI, PCE, jobs, Fed) exist on each venue. |
-| **Earnings markets** | Every Polymarket "will X beat EPS?" market. Filter by coverage group, outcome, GAAP/non-GAAP, volume, dates. Shows the beat-rate baseline and how many markets are liquid enough to use. |
-| **Settings ⚙ › Verified findings** | What we tested ourselves, each with a link to the raw API response. |
-| **Settings ⚙ › Budget planner** | Pick paid sources by the month and see what each data priority gains. |
+| Results | Paired forecast errors, direction, timing windows and volume groups. Each contract-quarter carries equal weight in the primary analysis. |
+| Contracts | Publication-level estimates, prices, and calculations under the selected Kalshi method. Excluded periods remain available for inspection. |
+| Matching | Coverage, candidate links, settlement checks and manual review decisions. |
+| Backtest | Simulated fills and returns on linked forecasts with verified publication times. Skip counts explain date-only inputs, unverified clocks, and missing or stale books. |
+| Report | Downloadable study PDF. The agreed trading rules lead the abstract. Alternative settings appear in retrospective sensitivity analysis. |
+| How it’s calculated | Variable definitions, formulas, eligibility rules and data sources. |
 
-## Scoring
+The Kalshi method selector applies to Results, Contracts, and the PDF. The default is the 50% threshold of the cleaned price ladder. The distribution mean is an alternative and can use a different set of forecasts. A **contract-quarter** means one company, metric, and fiscal period, including a full fiscal year when the period is Q0.
 
-- **P1 price** (price at a given time): 3 = 1-min or finer, 2 = hourly, 1 = derive from trades.
-- **P2 flow** (order flow / spreads): +1 trade tape, +1 historical bid/ask at minute level, +1 historical full depth (½ each if hourly).
+Use Matching to review settlement conflicts. **Leave out** is reversible and applies to the run’s accuracy, backtest, and report. Approval or rejection updates the private working index where local write tools are available. Re-running starts a fresh set of exclusions.
 
-## Editing the data
+Both external exports withhold performance for groups with fewer than five contributing contract-quarters. The **PDF** uses all tiers after manual exclusions and records the run ID, index version and build time, and analysis revision. Matching coverage reflects the accepted periods from the full input from 2024 onward. The **findings JSON**, available under Detailed checks in Results, uses the selected Results subgroup. It feeds the slide generator:
 
-Everything is in `src/data/`. Mark sources honestly: `verified` only after pulling real data, with a proof link in `findings.ts`.
+```bash
+python scripts/make_findings_deck.py /path/to/findings_summary.json --template /path/to/template.pptx --out /path/to/findings.pptx
+```
 
-## Working on it with Claude Code
+## Reproduce the report checks
 
-`CLAUDE.md` has the project context, rules, API notes and a backlog. Open the repo in Claude Code and ask for the next feature.
+Run `npm run check:research` to pass an invented CSV through the study pipeline and report generator. Set `AIBG_STUDY_PDF` to a PDF path to save that study. Run `npm run check:keys` for individual scoring, trading, and PDF checks. To inspect a synthetic report, set `AIBG_REPORT_FIXTURE_PDF` to an output PDF path when running this command. The checks cover the default trading result and caveat on page one, the sensitivity section, and small or empty samples. Run `python scripts/make_findings_deck.py --selftest` to check compatibility with current and legacy findings exports.
+
+See [the methodology](docs/METHODOLOGY.md) for formulas and eligibility rules, and [the explanation audit](docs/EXPLANATION_AUDIT.md) for a map from dashboard claims to the code.

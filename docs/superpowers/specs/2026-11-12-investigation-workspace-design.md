@@ -1,5 +1,7 @@
 # Investigation workspace redesign
 
+> Historical design or implementation plan. See the [current Match & Test methodology](../../METHODOLOGY.md) for the shipped workflow, timing windows, trading simulation, and exports.
+
 ## Intent
 
 Make Match & Test feel like a fast analyst tool: choose a contract, see the

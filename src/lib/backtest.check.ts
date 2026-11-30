@@ -1,6 +1,9 @@
 // Self-check for lib/books.ts + lib/backtest.ts (synthetic numbers only).
 import { asksFor, bookAt, parseBookFile } from "./books";
 import { choosePublications, DEFAULT_RULES, kalshiFee, runStage1, sideFor, tradePublication, valueAtDecision, type Publication } from "./backtest";
+import type { IndexRow } from "./matchIndex";
+import { runPipeline } from "./pipeline";
+import { loadPublications } from "./publications";
 
 const ok = (c: boolean, what: string) => { if (!c) throw new Error(`FAIL: ${what}`); };
 const near = (a: number | null, b: number, what: string) => ok(a !== null && Math.abs(a - b) < 1e-6, `${what}: got ${a}, want ${b}`);
@@ -29,7 +32,8 @@ ok(sideFor(450, 440) === "YES" && sideFor(450, 460) === "NO" && sideFor(450, 450
 // ── the deck's example: estimate 450k against strikes 420/440/460/480 ──
 const leg = (strike: number, bidPx: number, askPx: number, outcome: "yes" | "no") =>
   ({ marketTicker: `X-${strike}`, strike, outcome, book: file([bidPx], [1000], [askPx], [1000]) });
-const pub: Publication = { key: "K", display: "K", eventTicker: "X", T: T0, M: 450, A: 455, settleTs: T0 + 10 * 86400,
+const pub: Publication = { line: 2, key: "K", display: "K", eventTicker: "X", date: "2026-05-31", T: T0, sourceTimeReliable: true,
+  M: 450, A: 455, reportTs: T0 + 86400, settleTs: T0 + 10 * 86400, strikeType: "ABOVE",
   legs: [leg(420, 84, 85, "yes"), leg(440, 61, 62, "yes"), leg(460, 34, 35, "no"), leg(480, 11, 12, "no")] };
 const r = tradePublication(pub, { ...DEFAULT_RULES, budget: 100 });
 ok(r.status === "traded", "deck example trades");
@@ -43,7 +47,7 @@ ok(r.pnl! > 0 && r.legs.filter((l) => l.contracts).every((l) => l.won), "every a
 // Band: with 80-cent max the 85c and 89c levels are skipped.
 const tight = tradePublication(pub, { ...DEFAULT_RULES, budget: 10000, maxPx: 80 });
 ok(!tight.fills.some((x) => x.px >= 80), "80c cap skips expensive levels");
-ok(tight.legs[0].note?.startsWith("All asks outside") === true, "skipped strike says why");
+ok(tight.legs[0].note?.startsWith("No whole contracts inside") === true, "skipped strike says why");
 
 // Wrong call: reported 430 -> 440 YES loses, 460 NO and 480 NO win, 420 YES wins.
 const wrong = tradePublication({ ...pub, A: 430, legs: pub.legs.map((l) => ({ ...l, outcome: null })) }, { ...DEFAULT_RULES, budget: 100 });
@@ -55,19 +59,44 @@ ok(tradePublication({ ...pub, legs: pub.legs.map((l) => ({ ...l, book: null })) 
 
 // Stale book (older than the limit).
 const stale = tradePublication(pub, { ...DEFAULT_RULES, maxBookAgeHours: 0.5 });
-ok(stale.status === "nothing_in_band" && stale.legs[0].note!.startsWith("Book older"), "stale book is not traded");
+ok(stale.status === "no_book" && stale.legs[0].note!.startsWith("Book older"), "stale book is not traded");
+ok(tradePublication({ ...pub, T: T0 - 3601 }, DEFAULT_RULES).status === "no_book", "a later snapshot cannot generate a fill");
+ok(tradePublication({ ...pub, legs: [leg(450, 40, 45, "no")] }, DEFAULT_RULES).status === "no_aligned_strikes", "all strikes tied");
+ok(tradePublication(pub, { ...DEFAULT_RULES, minPx: 10, maxPx: 62 }).status === "nothing_in_band", "exact price limit is excluded");
+ok(tradePublication(pub, { ...DEFAULT_RULES, budget: 0.50 }).status === "no_fill", "available but unaffordable");
 
 // ── choosing publications and the curve ──
-const p2 = { ...pub, T: T0 + 1800, M: 470 };
+const p2 = { ...pub, line: 3, T: T0 + 1800, M: 470 };
 ok(choosePublications([pub, p2], "first")[0].T === T0 && choosePublications([pub, p2], "latest")[0].T === T0 + 1800, "first / latest");
 const run = runStage1([pub, p2], { ...DEFAULT_RULES, budget: 100 });
 ok(run.summary.settled === 2 && run.curve.length === 2, "two settled trades on the curve");
 near(run.curve[1].cum, run.results[0].pnl! + run.results[1].pnl!, "curve is cumulative");
 near(run.summary.pnl, run.summary.payout - run.summary.cost - run.summary.fees, "pnl = payout - cost - fees");
 
+const candidates: Publication[] = [pub, p2,
+  { ...pub, line: 4, T: null },
+  { ...pub, line: 5, T: T0 + 3600, sourceTimeReliable: false },
+  { ...pub, line: 6, T: T0 + 86400 },
+  { ...pub, line: 7, T: T0 - 1, strikeType: "RANGE" },
+  { ...pub, line: 8, T: Date.UTC(2025, 11, 1) / 1000 },
+];
+const first = runStage1(candidates, { ...DEFAULT_RULES, use: "first" });
+const latest = runStage1(candidates, { ...DEFAULT_RULES, use: "latest" });
+ok(first.results.find((x) => x.status === "traded")?.pub.line === pub.line && latest.results.find((x) => x.status === "traded")?.pub.line === p2.line, "only eligible publications compete for first and latest");
+ok(latest.summary.publications === 7 && latest.summary.eligible === 2 && latest.summary.selected === 1 && latest.summary.traded === 1 && latest.summary.settled === 1, "linked to resolved counts reconcile");
+const skips = latest.summary.skipped;
+ok(skips.date_only === 1 && skips.unreliable_time === 1 && skips.report_day_reached === 1 && skips.unsupported_ladder === 1 && skips.before_history === 1 && skips.not_selected === 1, "timing, rules and selection statuses remain visible");
+ok(latest.results.filter((x) => x.status !== "traded").every((x) => x.fills.length === 0), "ineligible and unselected publications cannot fill");
+const noFirstBook = runStage1([{ ...pub, legs: [] }, p2], { ...DEFAULT_RULES, use: "first" });
+ok(noFirstBook.summary.selected === 1 && noFirstBook.summary.skipped.no_book === 1 && noFirstBook.summary.traded === 0, "first is chosen before checking book availability");
+const unresolved = { ...pub, key: "unresolved", line: 9, A: null, legs: pub.legs.map((l) => ({ ...l, outcome: null })) };
+const mixed = runStage1([pub, unresolved, { ...p2, settleTs: null }], DEFAULT_RULES);
+ok(mixed.summary.traded === 3 && mixed.summary.settled === 2 && mixed.summary.skipped.unsettled === 1, "unresolved fills are counted outside the profit denominator");
+ok(mixed.curve.length === 1 && mixed.summary.pnl !== mixed.curve[0].cum, "missing settlement dates do not enter the chart");
+
 // ── value at decision time: hand-computed ──
 // Mids 40c (YES, wins) and 70c (YES, loses) -> edges +60 and -70 -> average -5. Third leg (NO) has bids but no YES ask, so no midpoint: skipped, counted.
-const vp: Publication = { key: "V", display: "V", eventTicker: "V", T: T0, M: 500, A: null, settleTs: T0 + 86400, legs: [
+const vp: Publication = { ...pub, key: "V", display: "V", eventTicker: "V", M: 500, A: null, settleTs: T0 + 86400, legs: [
   { marketTicker: "V1", strike: 400, outcome: "yes", book: file([39], [100], [41], [100]) },
   { marketTicker: "V2", strike: 450, outcome: "no", book: file([69], [100], [71], [100]) },
   { marketTicker: "V3", strike: 520, outcome: "no", book: file([50], [100], [], []) },
@@ -79,5 +108,46 @@ near(vd.avgMid, 55, "average mid"); ok(vd.yes.n === 2 && vd.no.n === 0 && vd.no.
 // NO side: YES mid 30 -> NO mid 70; NO wins -> edge +30.
 const vn = valueAtDecision([tradePublication({ ...vp, M: 100, legs: [{ marketTicker: "N", strike: 200, outcome: "no", book: file([29], [100], [31], [100]) }] }, DEFAULT_RULES)]);
 near(vn.no.avgMid, 70, "NO mid = 100 - YES mid"); near(vn.avgEdge, 30, "NO edge");
+
+// The loader uses linked rows even when candle loading fails. Local asset reads use only public market IDs.
+const event: IndexRow = {
+  eventTicker: "KXDEMO", marketTickers: ["KXDEMO-100"], matchKey: "DEMO|Sales|2026|Q2", ticker: "DEMO",
+  metric: "Sales", fiscalYear: 2026, fiscalQuarter: 2, kalshiTitle: "Demo", kalshiRulesText: "Demo",
+  kalshiMetricPhrase: "Sales", strikeType: "ABOVE", strikes: [100], reportTs: T0 + 45 * 86400,
+  closeTs: T0 + 50 * 86400, settlementTs: T0 + 51 * 86400, settlementValue: null,
+  labelSource: "MANUAL", labelStatus: "APPROVED", reviewedBy: null, reviewedAt: null, definitionNote: null,
+  r2Paths: ["kalshi/KXDEMO-100"],
+};
+const csv = [
+  "match_key,period_end_date,estimate_type,estimate_ts,mscience_estimate,consensus,reported,unit,tier",
+  `${event.matchKey},2026-06-30,END_OF_QUARTER,2026-06-01T00:00Z,101,,0,USD,T1`,
+  `${event.matchKey},2026-06-30,END_OF_QUARTER,2026-06-01,102,,,USD,T1`,
+].join("\n");
+const linked = await runPipeline(csv, { version: "synthetic", builtAt: "", rows: [event] }, {
+  loadTicks: async () => { throw new Error("No candle data"); },
+});
+ok(linked.rows.every((row) => row.status === "k_failed") && linked.selection.matched.length === 2, "test has links and no K");
+const requests: string[] = [];
+const savedFetch = globalThis.fetch;
+globalThis.fetch = async (url) => {
+  requests.push(String(url));
+  if (String(url).endsWith("/meta.json")) return Response.json({ strike: 100, outcome: "yes" });
+  return Response.json({ from: T0 - 3600, to: T0, complete: true, snaps: [[T0 - 3600, [40], [10], [42], [10]]] });
+};
+try {
+  const pubs = await loadPublications(linked, new Set());
+  const summary = runStage1(pubs, DEFAULT_RULES).summary;
+  ok(summary.publications === 2 && summary.skipped.date_only === 1 && summary.settled === 1, "book and outcome support a trade without candles or nonzero actual");
+  ok(pubs[0].T === T0 && pubs[1].T === null, "only the supplied publication clock enters execution");
+  ok(requests.length === 2 && requests.every((url) => url.startsWith("/data/contracts/kalshi/KXDEMO-100/")), "only public market assets requested once");
+  ok((await loadPublications(linked, new Set([pubs[0].key]))).length === 0 && requests.length === 2, "manual exclusions apply before market reads");
+  const original = linked.selection.matched[0];
+  const unverified = await loadPublications({ selection: { ...linked.selection,
+    matched: [{ ...original, row: { ...original.row, sourceTimeReliable: false } }],
+  } }, new Set());
+  ok(unverified[0].T === T0 && runStage1(unverified, DEFAULT_RULES).summary.skipped.unreliable_time === 1 && unverified[0].legs.length === 0, "a clock marked unreliable stays visible and cannot request a book or execute");
+} finally {
+  globalThis.fetch = savedFetch;
+}
 
 console.log("backtest.check: all passed");

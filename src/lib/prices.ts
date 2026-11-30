@@ -103,7 +103,7 @@ export function snapshotAt(ladder: LadderTicks[], T: number, audit: AuditLog, ct
   for (const s of strikes) {
     audit.log({ stage: "prices", matchKey: ctx.matchKey, eventTicker: ctx.eventTicker, action: s.p === null ? "FLAGGED" : "COMPUTED", rule: "asof_price",
       inputs: { market: s.marketTicker, strike: s.strike, as_of: T }, result: { p: s.p, source: s.source, obs_t: s.obsT, age_h: s.ageSec === null ? null : +(s.ageSec / 3600).toFixed(2), stale: s.stale, spread_cents: s.spreadCents, volume: s.volume, oi: s.oi },
-      reason: s.p === null ? "No price at or before the as-of time." : `Used ${s.source}${s.stale ? " (stale)" : ""}.` });
+      reason: s.p === null ? "No price at or before the as-of time." : `${s.source}${s.stale ? " observed but excluded from the market estimate (stale)" : " used for the market estimate"}.` });
   }
   const nStale = strikes.filter((s) => s.stale).length;
   const flags: "LOW_QUALITY"[] = nStale * 2 > strikes.length ? ["LOW_QUALITY"] : [];

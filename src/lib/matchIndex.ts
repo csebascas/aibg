@@ -1,6 +1,6 @@
 // The Kalshi contract index (step 0 of the outline): one row per Kalshi EVENT with the match key it was labelled with.
-// Public data only (built by scripts/kalshi_index.py from the local contract store), so it is safe to fetch and to
-// keep in public/data/contracts/match_index.json. The M Science rows are never sent to anything that builds it.
+// The loopback dev server reads the full local review index. Distribution builds copy a sanitized
+// version with the metric labels and review status but without reviewer identities, timestamps or free-text notes.
 
 import { normalizeKey } from "./keys";
 
@@ -100,7 +100,7 @@ export function parseMatchIndex(json: unknown): MatchIndex {
   return o as MatchIndex;
 }
 
-/** Public file next to the contract store; null when `kalshi_index.py build` has not been run. */
+/** Local asset next to the contract store; null when `kalshi_index.py build` has not been run. */
 export async function loadMatchIndex(url = "/data/contracts/match_index.json"): Promise<MatchIndex | null> {
   const r = await fetch(url).catch(() => null);
   return r && r.ok ? parseMatchIndex(await r.json()) : null;

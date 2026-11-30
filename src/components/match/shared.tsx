@@ -6,6 +6,7 @@ import type { PipelineRow } from "../../lib/pipeline";
 export const STATUS: Record<PipelineRow["status"], { icon: string; word: string; cls: string }> = {
   scored: { icon: "✓", word: "Scored", cls: "good" },
   unreported: { icon: "◔", word: "Not reported yet", cls: "mute" },
+  unscorable: { icon: "!", word: "Percent error undefined", cls: "warn" },
   no_contract: { icon: "–", word: "No contract", cls: "mute" },
   pending_review: { icon: "⏳", word: "Needs review", cls: "warn" },
   blocked: { icon: "⛔", word: "Blocked", cls: "bad" },

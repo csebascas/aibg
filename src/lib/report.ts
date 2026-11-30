@@ -4,43 +4,42 @@
 // the person downloads them. Colors are the light-theme values of the tokens in src/styles.css.
 
 import { PDFDocument, StandardFonts, rgb, type PDFFont, type PDFPage } from "pdf-lib";
-import type { ValueAtDecision } from "./backtest";
+import { MIN_REPORT_QUARTERS } from "./scoring";
 
 export interface ReportGroup {
-  label: string; sub?: string;
-  /** Estimates (timing) or contract-quarters (volume) in the group. */
+  label: string;
+  /** Distinct contract-quarters in the group. */
   n: number;
   mErr: number | null; kErr: number | null;
   /** Share of the group where M Science was closer. */
   mCloser: number | null;
 }
 export interface BacktestVariant {
-  label: string; band: string; use: string;
-  publications: number; settled: number; profitable: number; losing: number;
+  label: string;
+  publications: number; eligible: number; selected: number; settled: number; settledQuarters: number;
   /** Amount paid for contracts plus fees, dollars. */
-  spent: number; fees: number; pnl: number;
+  spent: number; pnl: number;
   /** pnl / spent; null when nothing settled. */
   roi: number | null;
-  skipped: { before_history: number; no_book: number; nothing_in_band: number; unsettled: number };
-  curve: { t: number; pnl: number; cum: number }[];
+  skipped: { label: string; n: number }[];
 }
 export interface ReportSummary {
   /** YYYY-MM-DD. */
   generatedAt: string;
+  synthetic?: true;
   /** How Kalshi's number was read: "50% threshold" or "Distribution mean". */
   methodLabel: string;
+  provenance: { runId: string; indexVersion: string; indexBuiltAt: string; analysisRevision: string };
   excluded: { quarters: number; estimates: number };
   rules: { spreadCapCents: number; staleHours: number; nearCloseHours: number; fiscalWindowDays: [number, number] };
   coverage: {
     rowsRead: number; rejected: number; duplicates: number; tickers: number;
     /** The matching funnel, contract-quarters at each step (2024 on). */
     funnel: { label: string; note: string; n: number }[];
-    notLinkedSameQuarter: number; needsReview: number; suspectLinks: number;
+    notLinkedSameQuarter: number; needsReview: number; suspectLinks: number | null;
     blocked: { why: string; n: number }[];
   };
   accuracy: {
-    /** Contract-quarters linked to a Kalshi event (before anything is left out). */
-    linkedQuarters: number;
     /** Contract-quarters and estimates with a reported number, scored. */
     quarters: number; estimates: number;
     mMedian: number | null; kMedian: number | null; mMean: number | null; kMean: number | null;
@@ -50,20 +49,15 @@ export interface ReportSummary {
     side: { hits: number; n: number; p: number | null };
     byTiming: ReportGroup[]; byVolume: ReportGroup[];
     /** M Science error minus Kalshi error, one per contract-quarter. */
-    diffs: number[];
   };
   backtest: null | {
-    budget: number; feeRate: number; maxBookAgeHours: number;
+    budget: number; feeRate: number; maxBookAgeHours: number; bookHistoryStart: string;
     variants: BacktestVariant[];
-    /** Index of the best variant by return on money spent; -1 when none settled. */
-    best: number;
     /** Index of the agreed default rules. */
     standard: number;
     /** Value at decision time under the default rules (the Backtest tab's card): middle price vs payout, per decision. */
-    value?: ValueAtDecision;
+    value?: { n: number; avgMid: number | null; avgEdge: number | null; quarters: number; capturedPerContract: number | null };
   };
-  /** Appendix: one row per scored contract-quarter. */
-  rows: { label: string; updates: number; mErr: number; kErr: number }[];
 }
 
 export const HINT_N = 30;
@@ -98,8 +92,7 @@ const signedUsd = (v: number) => `${v > 0 ? "+" : ""}${usd(v)}`;
 const cents = (v: number | null, signed = false) => (v === null ? "-" : `${signed && v > 0 ? "+" : v < 0 ? "-" : ""}${Math.abs(v).toFixed(1)}¢`);
 const payout = (e: { avgMid: number | null; avgEdge: number | null }) => (e.avgMid === null || e.avgEdge === null ? null : e.avgMid + e.avgEdge);
 const pTxt = (p: number | null) => (p === null ? "p = -" : p < 0.001 ? "p < 0.001" : `p = ${p.toFixed(3)}`);
-const luck = (p: number | null) => (p === null ? "not enough data for a test" : p < 0.05 ? "unlikely to be luck" : "could still be luck");
-const day = (t: number) => new Date(t * 1000).toISOString().slice(0, 10);
+const signedPts = (v: number | null) => v === null ? "-" : `${v < 0 ? "-" : v > 0 ? "+" : ""}${pts(v)} pp`;
 const plural = (n: number, one: string, many = `${one}s`) => `${n.toLocaleString("en-US")} ${n === 1 ? one : many}`;
 
 // ── palette (light theme of src/styles.css) ──
@@ -301,7 +294,7 @@ export async function buildReportPdf(s: ReportSummary): Promise<Uint8Array> {
     groups.forEach((g, i) => {
       const cx = L + slot * (i + 0.5);
       put(fit(g.label, R, 9.5, slot - 6), cx, Bm - 13, 9.5, R, C.ink, "c");
-      put(fit(`${g.sub ? `${g.sub} · ` : ""}${plural(g.n, unit)}`, R, 8.5, slot - 6), cx, Bm - 24, 8.5, R, C.muted, "c");
+      put(fit(plural(g.n, unit), R, 8.5, slot - 6), cx, Bm - 24, 8.5, R, C.muted, "c");
       if (!g.n || g.mErr === null || g.kErr === null) { put("no data", cx, Bm + ph / 2, 9, I, C.muted, "c"); return; }
       ([[g.mErr, C.client, -1], [g.kErr, C.kalshi, 1]] as const).forEach(([v, color, side]) => {
         const bx = side < 0 ? cx - bw - 2 : cx + 2;
@@ -311,219 +304,177 @@ export async function buildReportPdf(s: ReportSummary): Promise<Uint8Array> {
     });
   };
 
-  /** Each contract-quarter's M Science error minus Kalshi error on one line, with the average and its 95% range. */
-  const diffStrip = (x: number, top: number, w: number, h: number, d: number[], mean: number | null, ci: [number, number] | null) => {
-    legend([{ kind: "dot", color: C.client, label: "M Science closer" }, { kind: "dot", color: C.kalshi, label: "Kalshi closer" }, { kind: "diamond", color: C.ink, label: "Average, with its 95% range" }], x + 10, top - 8);
-    const m = Math.max(0.02, ...d.map(Math.abs), ...(ci ? ci.map(Math.abs) : [])) * 1.05, tk = ticks(-m, m, 6), ext = Math.max(-tk[0], tk.at(-1)!);
-    const L = x + 10, pw = w - 20, Bm = top - h + 30, X = (v: number) => L + ((v + ext) / (2 * ext)) * pw;
-    for (const t of tk) { line(X(t), Bm, X(t), top - 24, t === 0 ? C.ink : C.grid, t === 0 ? 1.1 : 0.6); put(`${Math.round(t * 1000) / 10}%`, X(t), Bm - 11, 8.5, R, C.muted, "c"); }
-    const my = top - 38;
-    if (mean !== null && ci) {
-      line(X(ci[0]), my, X(ci[1]), my, C.ink, 2.2);
-      line(X(ci[0]), my - 4, X(ci[0]), my + 4, C.ink, 1); line(X(ci[1]), my - 4, X(ci[1]), my + 4, C.ink, 1);
-      page.drawSvgPath("M 0 -5 L 5 0 L 0 5 L -5 0 Z", { x: X(mean), y: my, color: C.ink, borderColor: C.white, borderWidth: 0.6 });
+  const forest = (x: number, top: number, w: number, h: number, mean: number, ci: [number, number]) => {
+    const bound = Math.max(0.02, Math.abs(mean), Math.abs(ci[0]), Math.abs(ci[1])) * 1.05;
+    const tk = ticks(-bound, bound, 6), ext = Math.max(-tk[0], tk.at(-1)!);
+    const left = x + 18, pw = w - 36, bottom = top - h + 24;
+    const X = (v: number) => left + ((v + ext) / (2 * ext)) * pw;
+    for (const t of tk) {
+      line(X(t), bottom, X(t), top - 12, t === 0 ? C.ink : C.grid, t === 0 ? 1.1 : 0.6);
+      put(`${Math.round(t * 1000) / 10}`, X(t), bottom - 12, 8.5, R, C.muted, "c");
     }
-    const lanes = Math.max(1, Math.floor((my - 12 - (Bm + 8)) / 9));
-    [...d].sort((a, b) => a - b).forEach((v, i) => {
-      page.drawCircle({ x: X(v), y: Bm + 8 + ((i * 7) % lanes) * 9, size: 3.2, color: v < 0 ? C.client : v > 0 ? C.kalshi : C.plain, borderColor: C.white, borderWidth: 0.6 });
-    });
-    put("<- M Science closer", L, Bm - 23, 8.5, B, C.client);
-    put("Kalshi closer ->", L + pw, Bm - 23, 8.5, B, C.kalshi, "r");
-  };
-
-  /** Running total of backtest profit by settlement day; one marker per bet. */
-  const curve = (x: number, top: number, w: number, h: number, pts0: { t: number; pnl: number; cum: number }[]) => {
-    legend([{ kind: "line", color: C.client, label: "Total profit so far" }, { kind: "dot", color: C.good, label: "Bet made money" }, { kind: "x", color: C.bad, label: "Bet lost money" }], x + 52, top - 8);
-    const L = x + 52, T = top - 26, Bm = top - h + 22, pw = w - 52 - 8;
-    const t0 = pts0[0].t, t1 = Math.max(pts0.at(-1)!.t, t0 + 86400);
-    const ys = [0, ...pts0.flatMap((p) => [p.cum, p.pnl])];
-    const tk = ticks(Math.min(...ys), Math.max(...ys), 5), lo = tk[0], hi = tk.at(-1)!;
-    const X = (t: number) => L + ((t - t0) / (t1 - t0)) * pw, Y = (v: number) => Bm + ((v - lo) / (hi - lo)) * (T - Bm);
-    for (const t of tk) { line(L, Y(t), L + pw, Y(t), t === 0 ? C.axis : C.grid, t === 0 ? 0.9 : 0.6, t === 0 ? [3, 3] : undefined); put(usd(t), L - 5, Y(t) - 3, 8.5, R, C.muted, "r"); }
-    [t0, (t0 + t1) / 2, t1].forEach((t, i) => put(day(t), X(t), Bm - 13, 8.5, R, C.muted, i === 0 ? "l" : i === 2 ? "r" : "c"));
-    let px = X(t0), py = Y(0);
-    for (const p of pts0) { line(px, py, X(p.t), py, C.client, 1.8); line(X(p.t), py, X(p.t), Y(p.cum), C.client, 1.8); px = X(p.t); py = Y(p.cum); }
-    for (const p of pts0) {
-      if (p.pnl >= 0) page.drawCircle({ x: X(p.t), y: Y(p.pnl), size: 2.8, color: C.good });
-      else { const cx = X(p.t), cy = Y(p.pnl); line(cx - 3, cy - 3, cx + 3, cy + 3, C.bad, 1.4); line(cx - 3, cy + 3, cx + 3, cy - 3, C.bad, 1.4); }
-    }
+    const mid = top - 28;
+    line(X(ci[0]), mid, X(ci[1]), mid, C.ink, 2.2);
+    line(X(ci[0]), mid - 4, X(ci[0]), mid + 4, C.ink, 1);
+    line(X(ci[1]), mid - 4, X(ci[1]), mid + 4, C.ink, 1);
+    swatch("diamond", X(mean) - 4.5, mid, C.ink);
   };
 
   const a = s.accuracy, cov = s.coverage, bt = s.backtest;
-  const best = bt && bt.best >= 0 ? bt.variants[bt.best] : null;
-  const hint = a.quarters < HINT_N;
-
-  // ── title block ──
-  put(`Study report · generated ${s.generatedAt} · Kalshi read with the ${s.methodLabel.toLowerCase()} method`, ML, y - 9, 9.5, I, C.muted);
-  y -= 20;
-  drawLines(layout(tokens(TITLE, B), 24, CW, B), ML, 24, 28, B, C.ink);
-  y -= 2;
-  para("Who came closer to the reported number, and what trading on it would have earned", { size: 13, font: I, color: C.ink2, gap: 2 });
-  line(ML, y, ML + CW, y, C.ink, 1.2);
-  y -= 12;
-  para("M Science publishes estimates of company figures such as deliveries, subscribers or sales before the company reports them. Kalshi is a regulated prediction market where people trade on questions like \"will the company report more than X?\", so its prices show what the crowd expects. For every M Science estimate we read Kalshi at the moment the estimate came out, turn its prices into one number, and check which was closer once the company reported. We also test a simple rule: buy the Kalshi contracts M Science's number points to, at the prices on offer at that moment, and hold them to the end.", { gap: 6 });
+  const standard = bt?.variants[bt.standard];
+  const showAccuracy = a.quarters >= MIN_REPORT_QUARTERS;
+  const showTrade = (v: BacktestVariant) => v.settledQuarters >= MIN_REPORT_QUARTERS;
+  const suppressed = `Results are withheld for groups with fewer than ${MIN_REPORT_QUARTERS} contributing contract-quarters.`;
 
   // ── abstract ──
+  put(`${s.synthetic ? "Synthetic demonstration" : "Study report"} · generated ${s.generatedAt} · Kalshi method: ${s.methodLabel}`, ML, y - 9, 9.5, I, C.muted);
+  y -= 20;
+  drawLines(layout(tokens(TITLE, B), 24, CW, B), ML, 24, 28, B, C.ink);
+  y -= 5;
+  line(ML, y, ML + CW, y, C.ink, 1.2);
+  y -= 10;
   heading("Abstract");
-  if (a.quarters > 0 && a.mMedian !== null && a.kMedian !== null) {
-    const diff = a.mMedian - a.kMedian, mBetter = diff < 0, tie = diff === 0;
-    const ph = 100;
-    ensure(ph + 10);
-    rect(ML, y - ph, CW, ph, C.panel);
-    rect(ML, y - ph, 3, ph, tie ? C.plain : mBetter ? C.client : C.kalshi);
-    const top = y;
-    put("Typical miss (median per contract-quarter)", ML + 16, top - 20, 9.5, I, C.muted);
-    swatch("box", ML + 16, top - 44, C.client); put("M Science", ML + 30, top - 48, 12, R); put(pct(a.mMedian), ML + 190, top - 48, 14, B, C.ink, "r");
-    swatch("box", ML + 16, top - 68, C.kalshi); put("Kalshi", ML + 30, top - 72, 12, R); put(pct(a.kMedian), ML + 190, top - 72, 14, B, C.ink, "r");
-    put("of the reported number", ML + 16, top - 90, 9, I, C.muted);
-    const rx = ML + 228;
-    line(rx - 14, top - 14, rx - 14, top - ph + 14, C.axis, 0.75);
-    put("Difference", rx, top - 20, 9.5, I, C.muted);
-    put(tie ? "0.0" : `${pts(diff)} points`, rx, top - 58, 32, B, tie ? C.ink : mBetter ? C.client : C.kalshi);
-    put(tie ? "the same typical miss" : mBetter ? "smaller typical miss for M Science" : "smaller typical miss for Kalshi", rx, top - 76, 11.5, B, C.ink);
-    put("percentage points of the reported number", rx, top - 90, 9, I, C.muted);
-    y -= ph + 12;
-
-    if (best) {
-      const bh = 70;
-      ensure(bh + 10);
-      rect(ML, y - bh, CW, bh, C.panel);
-      rect(ML, y - bh, 3, bh, best.pnl >= 0 ? C.good : C.bad);
-      const t2 = y;
-      put(`Best backtest: ${best.label}`, ML + 16, t2 - 20, 9.5, I, C.muted);
-      put(signedUsd(best.pnl), ML + 16, t2 - 52, 26, B, best.pnl >= 0 ? C.goodInk : C.bad);
-      put(best.pnl >= 0 ? "profit" : "loss", ML + 20 + width(pdfSafe(signedUsd(best.pnl)), B, 26), t2 - 52, 11, R, C.ink2);
-      put(`${pct(best.roi)} return on ${usd(best.spent)} spent`, rx, t2 - 36, 13, B);
-      put(`${plural(best.settled, "settled bet")}: ${best.profitable} made money, ${best.losing} lost`, rx, t2 - 53, 10.5, R, C.ink2);
-      y -= bh + 12;
-    }
-
-    bullet(`**${plural(a.linkedQuarters, "contract-quarter")}** (one company metric for one quarter) were linked to a Kalshi market. **${plural(a.quarters, "contract-quarter")}** already have a reported number and were scored, covering **${plural(a.estimates, "M Science estimate")}**.`);
-    bullet(`M Science was closer on **${a.mCloser} of ${a.quarters}** contract-quarters (${pct(a.quarters ? a.mCloser / a.quarters : null, 0)}), Kalshi on **${a.kCloser}**${a.ties ? ` (${a.ties} tied)` : ""}.`);
-    if (a.meanDiff !== null) bullet(`On average M Science's miss was **${pts(a.meanDiff)} points ${a.meanDiff <= 0 ? "smaller" : "larger"}** than Kalshi's (paired test ${pTxt(a.p)}: ${luck(a.p)}).`);
-    if (a.side.n) bullet(`When M Science and Kalshi disagreed, the reported number landed on M Science's side **${pct(a.side.hits / a.side.n, 0)}** of the time (${a.side.hits} of ${a.side.n}; a coin flip is 50%; ${pTxt(a.side.p)}, ${luck(a.side.p)}).`);
-    if (best && bt) bullet(`The best of ${bt.variants.length} backtest variants (**${best.label}**) made **${signedUsd(best.pnl)}**, a **${pct(best.roi)}** return on the money spent. The agreed default rules made ${signedUsd(bt.variants[bt.standard].pnl)} (${pct(bt.variants[bt.standard].roi)}).`);
-    else bullet("No backtest bets have settled yet, so there is no trading result.");
-    const vd = bt?.value;
-    if (vd?.n) bullet(`At the moment M Science published, the side its estimate pointed to was priced at **${cents(vd.avgMid)}** on average and paid out ${cents(payout(vd))}: **${cents(vd.avgEdge, true)} of value per $1 contract** before fees (${plural(vd.n, "decision")}, default rules).`);
-    if (s.excluded.quarters) bullet(`${plural(s.excluded.quarters, "contract-quarter")} (${plural(s.excluded.estimates, "estimate")}) ${s.excluded.quarters === 1 ? "was" : "were"} left out by hand and ${s.excluded.quarters === 1 ? "is" : "are"} not in any number in this report.`);
+  para("This study compares M Science forecasts with what Kalshi prices implied at the time of each update. Both forecasts are evaluated against the same reported company metric. A historical trading simulation estimates the return from trading on the M Science forecast using stored order books.");
+  if (standard && showTrade(standard)) {
+    const bh = 62;
+    rect(ML, y - bh, CW, bh, C.panel);
+    rect(ML, y - bh, 3, bh, standard.pnl >= 0 ? C.good : C.bad);
+    put(`Agreed default backtest · ${standard.label}`, ML + 16, y - 18, 10.5, B, C.ink);
+    put(`${signedUsd(standard.pnl)} net profit and ${pct(standard.roi)} return`, ML + 16, y - 43, 16, B, standard.pnl >= 0 ? C.goodInk : C.bad);
+    put(`${standard.settledQuarters} quarters · ${standard.settled} resolved updates`, ML + CW - 12, y - 18, 9, R, C.ink2, "r");
+    y -= bh + 12;
   } else {
-    para("No estimate has both a Kalshi link and a reported number yet, so nothing can be scored. The coverage section below shows where the matching stands.");
+    bullet(`Agreed default backtest: ${standard?.settledQuarters ?? 0} contract-quarters with resolved trades. ${suppressed}`);
   }
-  para(hint
-    ? `**Sample size:** ${plural(a.quarters, "contract-quarter")}. Under ${HINT_N}, a hint, not a result: one more quarter can flip it.`
-    : `**Sample size:** ${plural(a.quarters, "contract-quarter")}, enough for the tests to mean something, though results can still change as more quarters report.`,
-  { font: I, size: 10.5, color: hint ? C.bad : C.ink2, gap: 4 });
+  bullet(`Accuracy sample: **${plural(a.quarters, "contract-quarter")}** and **${plural(a.estimates, "paired publication")}**. A contract-quarter is one company, metric and fiscal period.`);
+  if (showAccuracy) {
+    bullet(`Median absolute percentage error: **${pct(a.mMedian)}** for M Science and **${pct(a.kMedian)}** for Kalshi. M Science was closer for ${a.mCloser} quarters, Kalshi for ${a.kCloser}, with ${a.ties} ties.`);
+    bullet(`Mean paired error difference (M Science minus Kalshi): **${signedPts(a.meanDiff)}**${a.ci ? ` (95% CI ${signedPts(a.ci[0])} to ${signedPts(a.ci[1])}; ${pTxt(a.p)})` : ""}.`);
+  } else bullet(suppressed);
+  if (a.quarters < HINT_N) para(`**Small sample.** With fewer than ${HINT_N} contract-quarters, treat accuracy estimates and tests as exploratory.`, { font: I, size: 10.5, color: C.bad });
+  para("The sample covers only metrics with eligible Kalshi markets. Simulated returns depend on historical data coverage and assumptions about order execution.", { size: 10.5, color: C.ink2 });
 
   // ── 1. coverage ──
+  newPage();
   heading("1. Data and matching coverage");
-  para(`The file had **${plural(cov.rowsRead, "row")}** across **${plural(cov.tickers, "ticker")}**. ${cov.rejected ? `${plural(cov.rejected, "row")} could not be read and ` : ""}${plural(cov.duplicates, "exact duplicate")} ${cov.duplicates === 1 ? "was" : "were"} dropped${cov.rejected ? "" : " (no row was unreadable)"}. Matching works on contract-quarters: one ticker, metric, fiscal year and quarter. Kalshi's company-figure markets start in 2024, so earlier quarters are not counted.`);
+  para(`**Unit counted.**  An estimate record is one candidate forecast update. Long-form exports are converted to estimate records before this count. Of **${plural(cov.rowsRead, "estimate record")}**, ingest rejected ${cov.rejected} and removed ${cov.duplicates} under the duplicate-observation or earnings-date rules. Accepted estimate rows covered ${plural(cov.tickers, "ticker")}. The funnel counts distinct contract-quarters from 2024 onward and includes matches without a usable Kalshi forecast or actual.`);
   const fmax = Math.max(1, ...cov.funnel.map((f) => f.n));
-  figure(cov.funnel.length * 30 + 30, "Matching funnel. Each step keeps the contract-quarters that pass; the drop between the last two bars is where a person needs to look.", (x, top, w) => {
+  figure(cov.funnel.length * 30 + 30, "Matching funnel for the full input. Each bar counts unique company-metric fiscal periods at that step.", (x, top, w) => {
     legend([{ kind: "box", color: C.ink2, label: "Contract-quarters at this step" }], x, top - 8);
     hbars(x, top, w, cov.funnel.map((f) => ({ label: f.label, note: f.note, v: f.n, text: f.n.toLocaleString("en-US"), color: C.ink2 })), fmax);
   });
-  bullet(`**${plural(cov.notLinkedSameQuarter, "contract-quarter")}** are for a company and quarter Kalshi trades but are not linked. Most are figures Kalshi has no market for (revenue, margins, segments).`);
-  bullet(`**${cov.needsReview}** of those look like real matches and are waiting for a person to approve them in the Matching tab.`);
-  if (cov.suspectLinks) bullet(`**${plural(cov.suspectLinks, "linked contract-quarter")}** ${cov.suspectLinks === 1 ? "looks like a wrong link" : "look like wrong links"} (Kalshi settled on a different number than M Science's own reported figure) and ${cov.suspectLinks === 1 ? "is" : "are"} still included.`);
+  bullet(`${plural(cov.notLinkedSameQuarter, "contract-quarter")} had a Kalshi event for the same company and fiscal period and remained unlinked. ${plural(cov.needsReview, "candidate")} were flagged for manual review.`);
+  if (cov.suspectLinks === null) bullet("Settlement-link checks were still pending when this report was built.");
+  else bullet(`Settlement checks flagged ${plural(cov.suspectLinks, "potential mismatch", "potential mismatches")} that had yet to be manually excluded.`);
   const blockedN = cov.blocked.reduce((t, b) => t + b.n, 0);
   if (blockedN) {
-    bullet(`**${blockedN}** were linked but stopped by a safety check. These are not errors to approve away:`);
-    for (const b of cov.blocked) para(`${b.why}: **${b.n}**`, { indent: 14, bullet: true, size: 10.5, gap: 2 });
-    y -= 4;
-  } else bullet("No link was stopped by a safety check.");
+    bullet(`Safety checks blocked ${plural(blockedN, "unlinked contract-quarter")}.`);
+    for (const b of cov.blocked) para(`${b.why}: ${b.n}`, { indent: 14, bullet: true, size: 10.5, gap: 2 });
+  }
+  if (s.excluded.quarters) bullet(`Manual exclusions covered ${plural(s.excluded.quarters, "contract-quarter")} and ${plural(s.excluded.estimates, "linked publication")}. They apply to accuracy and backtesting. The matching funnel covers the full input.`);
 
   // ── 2. accuracy ──
-  heading("2. Accuracy");
-  if (a.quarters > 0) {
-    para(`"Off by" means the distance from the reported number as a share of it: |forecast - reported| / |reported|. Each contract-quarter counts once: when M Science revised an estimate several times, each revision is compared with Kalshi at its own moment and the misses are averaged.`);
-    table([{ head: "", w: 170 }, { head: "M Science", w: 80, align: "r" }, { head: "Kalshi", w: 80, align: "r" }, { head: "Difference (M - K)", w: CW - 330, align: "r" }], [
-      ["Typical miss (median)", pct(a.mMedian), pct(a.kMedian), a.mMedian !== null && a.kMedian !== null ? `${a.mMedian - a.kMedian <= 0 ? "-" : "+"}${pts(a.mMedian - a.kMedian)} pts` : "-"],
-      ["Average miss (mean)", pct(a.mMean), pct(a.kMean), a.meanDiff !== null ? `${a.meanDiff <= 0 ? "-" : "+"}${pts(a.meanDiff)} pts` : "-"],
-      ["Closer on", `${a.mCloser} of ${a.quarters}`, `${a.kCloser} of ${a.quarters}`, a.ties ? `${a.ties} tied` : ""],
-      ["95% range of the average difference", "", "", a.ci ? `${pct(a.ci[0])} to ${pct(a.ci[1])}` : "-"],
-      ["Paired test", "", "", `${pTxt(a.p)}: ${luck(a.p)}`],
+  heading("2. Forecast accuracy");
+  para("For each update, measure each forecast's absolute miss as a percentage of the magnitude of the reported value. Average each forecaster's misses within the period using the same updates. Give each period equal weight. The paired difference subtracts Kalshi's error from M Science's error, in percentage points. Negative values favor M Science.");
+  if (showAccuracy) {
+    table([{ head: "", w: 175 }, { head: "M Science", w: 79, align: "r" }, { head: "Kalshi", w: 75, align: "r" }, { head: "Difference", w: CW - 329, align: "r" }], [
+      ["Median absolute percentage error", pct(a.mMedian), pct(a.kMedian), signedPts(a.mMedian !== null && a.kMedian !== null ? a.mMedian - a.kMedian : null)],
+      ["Mean absolute percentage error", pct(a.mMean), pct(a.kMean), signedPts(a.meanDiff)],
+      ["Quarters with smaller error", String(a.mCloser), String(a.kCloser), `${a.ties} tied`],
+      ["95% CI for mean paired difference", "", "", a.ci ? `${signedPts(a.ci[0])} to ${signedPts(a.ci[1])}` : "-"],
+      ["Two-sided paired t-test", "", "", pTxt(a.p)],
     ]);
-    figure(130, `Every contract-quarter's M Science miss minus Kalshi's miss, in points of the reported number. Left of zero (purple) M Science was closer; right of zero (orange) Kalshi was. The bar is the 95% range of the average: if it crosses zero the gap could be luck.`, (x, top, w, h) => diffStrip(x, top, w, h, a.diffs, a.meanDiff, a.ci));
+    if (a.meanDiff !== null && a.ci) {
+      const mean = a.meanDiff, ci = a.ci;
+      figure(75, "Mean paired difference (diamond) and its 95% confidence interval, in percentage points. Zero is the reference for equal average errors.", (x, top, w, h) => forest(x, top, w, h, mean, ci));
+    }
+    if (a.side.n >= MIN_REPORT_QUARTERS) {
+      para(`Direction check: M Science pointed to the correct side of Kalshi in ${a.side.hits} of ${a.side.n} non-tied contract-quarters (${pct(a.side.hits / a.side.n, 0)}). The exact two-sided binomial test compares the hit rate with 50% (${pTxt(a.side.p)}).`, { size: 10.5 });
+    } else para(`Direction check: ${plural(a.side.n, "non-tied contract-quarter")}. ${suppressed}`, { size: 10.5 });
+  } else para(suppressed);
 
-    heading("By timing: how long before the report", 2, 290);
-    para("Counts estimates, grouped by how many days before the company's report they came out. Estimates under 3 days before the report are left out (the market may already know).", { size: 10.5 });
-    figure(190, "Average miss of M Science and Kalshi, by how early the estimate came out. Lower bars are better. Kalshi is read at the same moment as each estimate.", (x, top, w, h) => groupedBars(x, top, w, h, a.byTiming, "estimate"));
-    table([{ head: "Published before the report", w: 194 }, { head: "Estimates", w: 52, align: "r" }, { head: "M Science closer", w: 85, align: "r" }, { head: "M Science off by", w: 81, align: "r" }, { head: "Kalshi off by", w: CW - 412, align: "r" }],
-      a.byTiming.map((g) => [g.label, String(g.n), pct(g.mCloser, 0), pct(g.mErr), pct(g.kErr)]));
-
-    heading("By how much the contract traded", 2, 290);
-    para("Counts contract-quarters, split into thirds by how many contracts had traded on the whole Kalshi ladder before the estimate. A busier market is usually a better-informed one.", { size: 10.5 });
-    figure(190, "Average miss of M Science and Kalshi, by trading volume (thirds of this file's contract-quarters). Lower bars are better.", (x, top, w, h) => groupedBars(x, top, w, h, a.byVolume, "quarter"));
-    table([{ head: "Trading volume", w: 194 }, { head: "Quarters", w: 52, align: "r" }, { head: "M Science closer", w: 85, align: "r" }, { head: "M Science off by", w: 81, align: "r" }, { head: "Kalshi off by", w: CW - 412, align: "r" }],
-      a.byVolume.map((g) => [g.sub ? `${g.label} (${g.sub})` : g.label, String(g.n), pct(g.mCloser, 0), pct(g.mErr), pct(g.kErr)]));
-  } else para("Nothing scored yet.");
+  for (const { title, description, groups } of [
+    { title: "By time before the company report", description: "Elapsed 24-hour days from the market observation cutoff to midnight UTC on the indexed public report day. The windows use cutoffs at 3, 7, 14, 30, 60 and 90 days. Each upper bound and the overall 3-day floor are inclusive. Revisions within a window are averaged by quarter. A quarter can contribute to multiple windows.", groups: a.byTiming },
+    { title: "By trading volume", description: "Contract-quarters are ranked into thirds by cumulative contracts traded across strikes through each observation cutoff, averaged over paired publications in the quarter.", groups: a.byVolume },
+  ]) {
+    heading(title, 2, 105);
+    para(description, { size: 10.5 });
+    const release = showAccuracy && groups.every((g) => g.n === 0 || g.n >= MIN_REPORT_QUARTERS);
+    if (!release) para(suppressed, { size: 10, color: C.ink2 });
+    else if (groups.some((g) => g.n)) figure(190, "Mean absolute percentage errors by group. Lower bars indicate smaller errors.", (x, top, w, h) => groupedBars(x, top, w, h, groups, "quarter"));
+    table([{ head: "Group", w: 178 }, { head: "Quarters", w: 55, align: "r" }, { head: "M Science closer", w: 85, align: "r" }, { head: "M Science error", w: 81, align: "r" }, { head: "Kalshi error", w: CW - 399, align: "r" }],
+      groups.map((g) => [g.label, String(g.n), release ? pct(g.mCloser, 0) : "-", release ? pct(g.mErr) : "-", release ? pct(g.kErr) : "-"]));
+  }
 
   // ── 3. backtest ──
-  heading("3. Backtest: bet on M Science every time");
-  if (!bt || !bt.variants.length) para("No backtest: no linked estimate could be paired with Kalshi order books on this machine.");
+  newPage();
+  heading("3. Historical trading simulation");
+  if (!bt || !standard) para("There were no eligible linked publications for the simulation.");
   else {
-    para("A simple, mechanical trading rule shows whether M Science's numbers were worth money against the prices Kalshi traders were actually offering. The rules, in plain words:");
-    bullet("Kalshi lists a ladder of yes/no questions for each figure: \"above 100?\", \"above 110?\" and so on. For every step, if M Science's estimate is above it we buy YES, if below we buy NO, if equal we skip.");
-    bullet(`Prices come from the real Kalshi order book at the moment the estimate came out (the newest snapshot before it, at most ${bt.maxBookAgeHours} hours old). Order-book history starts on 8 January 2026, so earlier estimates cannot be tested.`);
-    bullet(`We spend up to **${usd(bt.budget)} per estimate**, buying the cheapest offers first (the cheapest contracts pay the most per dollar if they win), and skip anything priced outside the chosen band (for example 10 to 90 cents).`);
-    bullet(`Kalshi's fee is paid on every purchase: ${Math.round(bt.feeRate * 100)}% x contracts x price x (1 - price), rounded up to the cent. Everything is held until Kalshi settles it: a winning contract pays $1, a losing one $0.`);
-    y -= 3;
-    table([{ head: "Variant", w: 184 }, { head: "Settled bets", w: 62, align: "r" }, { head: "Made money", w: 64, align: "r" }, { head: "Spent", w: 58, align: "r" }, { head: "Profit", w: 58, align: "r" }, { head: "Return", w: CW - 426, align: "r" }],
-      bt.variants.map((v, i) => [
-        { t: `${v.label}${i === bt.best && i === bt.standard ? " (best, default)" : i === bt.best ? " (best)" : i === bt.standard ? " (default)" : ""}`, bold: i === bt.best },
-        String(v.settled), v.settled ? `${v.profitable} of ${v.settled}` : "-", usd(v.spent),
-        { t: v.settled ? signedUsd(v.pnl) : "-", color: v.pnl > 0 ? C.goodInk : v.pnl < 0 ? C.bad : C.ink, bold: i === bt.best },
-        { t: pct(v.roi), bold: i === bt.best },
-      ]));
-    para(`"Return" is profit divided by the money spent, fees included. Picking the best of ${bt.variants.length} variants after the fact flatters it; the agreed default is ${bt.variants[bt.standard].label}.`, { size: 10, color: C.ink2 });
+    para("The simulation tests a rule for trading on each M Science forecast update. A strike is the threshold named in a Kalshi contract. YES pays $1 if the reported outcome exceeds that threshold. NO pays $1 otherwise.");
+    heading("Eligibility and execution", 2, 86);
+    bullet(`**Require a verified publication time.** Use linked above-threshold markets and verified times from the study-format file. Require publication before midnight UTC on the indexed report day when known. Predexon history begins ${bt.bookHistoryStart} and varies by market.`);
+    bullet(`**Read the order book.** For each strike, use the newest snapshot at or before publication, at most ${bt.maxBookAgeHours} hours old. The order book records offers and how many contracts each offer can supply.`);
+    bullet("**Choose a side.** Buy YES when the forecast exceeds the strike or NO when it falls below. Skip that strike when the two are equal.");
+    bullet(`**Simulate purchases.** The agreed default is ${standard.label}, with both price bounds excluded. Take the cheapest eligible offers across strikes first, up to the recorded number of contracts and a fresh ${usd(bt.budget)} budget per update, including fees. At equal prices, start with the strike farther from the forecast.`);
+    bullet(`**Charge fees.** For each purchase, multiply ${Math.round(bt.feeRate * 100)}% by the number of contracts bought, the price in dollars, and one minus that price. Round the fee up to the nearest cent.`);
+    bullet("**Resolve and measure returns.** Use the recorded Kalshi outcome when available. Otherwise apply the strike rule to the reported value. Include an update in the return only when all its purchases have a known outcome.");
+    heading("Default simulation results", 2, 125);
+    para(`The default considered ${plural(standard.publications, "linked update")}. Of these, ${standard.eligible} met the eligibility rules, ${standard.selected} were selected, and ${standard.settled} had purchases that all resolved. Those resolved updates span ${standard.settledQuarters} contract-quarters.`, { size: 10.5 });
+    for (const skip of standard.skipped) para(`${skip.label}: ${skip.n}`, { indent: 14, bullet: true, size: 10, gap: 1 });
+    const resultsTable = (variants: BacktestVariant[]) => table([
+      { head: "Trading rules", w: 155 }, { head: "Resolved updates", w: 82, align: "r" }, { head: "Quarters", w: 48, align: "r" }, { head: "Spent", w: 61, align: "r" }, { head: "Net profit", w: 64, align: "r" }, { head: "Return", w: CW - 410, align: "r" },
+    ], variants.map((v) => [v.label, String(v.settled), String(v.settledQuarters), showTrade(v) ? usd(v.spent) : "-", showTrade(v) ? signedUsd(v.pnl) : "-", showTrade(v) ? pct(v.roi) : "-"]));
+    resultsTable([standard]);
+    para("Spent is the cost of the purchases plus fees. Net profit is settlement payout minus spending. Return divides net profit by the amount spent.", { size: 10.5 });
+    heading("Retrospective sensitivity analysis", 2, 185);
+    para(`These variants change the price band or publication selection on the same historical sample. They provide sensitivity checks and have no independent validation. ${suppressed}`, { size: 10.5 });
+    resultsTable(bt.variants.filter((_, i) => i !== bt.standard));
+    const reportable = bt.variants.filter((variant) => showTrade(variant) && variant.roi !== null);
+    if (reportable.length > 1) {
+      const highest = Math.max(...reportable.map((variant) => variant.roi!));
+      const leaders = reportable.filter((variant) => variant.roi === highest);
+      const names = leaders.length === reportable.length ? "All displayed settings tied" : leaders.map((variant) => variant.label).join(" / ");
+      para(`Highest observed return among reportable settings, including the default: ${pct(highest)}. ${names}. Ranking used the same historical outcomes.`, { size: 10.5 });
+    }
     const v = bt.value;
     if (v) {
-      heading("How much value was there at the moment of each decision?", 2, 170);
-      if (!v.n) para("No decision had both a buy and a sell offer in the order book at that moment, so the market's middle price cannot be read.");
-      else {
-        para(`Under the default rules (${bt.variants[bt.standard].label}), every strike where the rules would buy counts once, however much money went into it. For each one we take the market's middle price at that moment (halfway between the best offer to buy and the best offer to sell) for the side M Science pointed to, and compare it with what the contract paid at the end: 100¢ if that side won, 0¢ if it lost. This is the value on the table at the market's own price, not the average price actually paid.`);
-        y -= 3;
-        const rowsV = [["All decisions", v], ["Bought YES", v.yes], ["Bought NO", v.no]] as const;
-        table([{ head: "Side", w: 130 }, { head: "Decisions", w: 80, align: "r" }, { head: "Average price", w: 95, align: "r" }, { head: "Average payout", w: 95, align: "r" }, { head: "Average value", w: CW - 400, align: "r" }],
-          rowsV.map(([k, e]) => [{ t: k, bold: e === v }, String(e.n), cents(e.avgMid), cents(payout(e)),
-            { t: cents(e.avgEdge, true), color: (e.avgEdge ?? 0) > 0 ? C.goodInk : (e.avgEdge ?? 0) < 0 ? C.bad : C.ink, bold: e === v }]));
-        para(`Median value per decision: ${cents(v.medianEdge, true)}. Decisions where the payout beat the price: ${pct(v.positiveShare, 0)}.${v.noMid ? ` ${plural(v.noMid, "decision")} skipped because the book had no buy or no sell offer.` : ""} For contrast, the trades actually made ${cents(v.capturedPerContract, true)} per contract bought, after paying the asking price and fees.`, { size: 10.5 });
-        para("value = payout (100¢ or 0¢) - middle price of the side bought. Middle price = (best YES bid + best YES ask) / 2; for NO, 100¢ minus that.", { size: 10, color: C.ink2 });
-      }
+      heading("Realized payout minus midpoint", 2, 92);
+      para("For each strike with an outcome, a two-sided book and a qualifying ask, subtract the decision-time midpoint from the realized payout (100¢ or 0¢). The YES midpoint averages the best YES bid and ask. The NO midpoint is 100¢ minus that. Each eligible publication-strike counts once, regardless of fill size. Related strikes and revisions can move together.");
+      if (v.quarters >= MIN_REPORT_QUARTERS) {
+        para(`Across ${v.n} strike decisions in ${v.quarters} quarters, the mean midpoint was ${cents(v.avgMid)}, the mean payout was ${cents(payout(v))}, and the mean difference was ${cents(v.avgEdge, true)} per $1 contract before fees.`);
+      } else para(`Midpoints were available for decisions in ${plural(v.quarters, "contract-quarter")}. ${suppressed}`);
+      if (showTrade(standard)) para(`Simulated net profit per contract bought and resolved, including fees, was ${cents(v.capturedPerContract, true)}.`);
     }
-    if (best) {
-      figure(200, `Backtest profit over time for the best variant (${best.label}). Each marker is one bet, placed on the day Kalshi settled it; the line adds them up.`, (x, top, w, h) => curve(x, top, w, h, best.curve));
-      const sk = best.skipped;
-      para(`Of ${plural(best.publications, "estimate")} in this variant, ${best.settled} settled. Not traded: ${sk.before_history} before order-book history begins, ${sk.no_book} with no order book on this machine, ${sk.nothing_in_band} with nothing for sale in the price band, and ${sk.unsettled} not settled yet.`, { size: 10.5 });
-    } else para("No bet has settled yet in any variant, so there is no profit curve.");
   }
 
-  // ── 4. method ──
-  heading("4. Method in brief and caveats");
-  heading("How Kalshi becomes one number", 2);
-  bullet(`Each step of a Kalshi ladder ("will the company report above X?") trades between 1 and 99 cents, which reads as the market's chance that the answer is yes. We use the middle of the best bid and ask when they are within ${s.rules.spreadCapCents} cents of each other, otherwise the last trade. A price older than ${s.rules.staleHours} hours is marked stale.`);
-  bullet("The chances must fall as the step rises; out-of-order ones are smoothed with their neighbours. Kalshi's number is where that ladder crosses a 50% chance: the level the market thought equally likely to be beaten or missed, read off a straight line between the two steps either side.");
-  if (s.methodLabel !== "50% threshold") bullet(`This report uses the ${s.methodLabel.toLowerCase()} option instead: the centre of a bell curve fitted to the whole ladder.`);
-  bullet("Kalshi is read at the estimate's own timestamp. When the file only has a date, we use 23:59 New York time the day before. No price from after that moment is ever used.");
-  heading("What is left out", 2);
-  bullet(`Estimates made within ${s.rules.nearCloseHours} hours of Kalshi closing (the company may already have reported), and links where Kalshi settled outside ${s.rules.fiscalWindowDays[0]} to ${s.rules.fiscalWindowDays[1]} days of the quarter end, or where the estimate is nowhere near Kalshi's range (a likely units mix-up).`);
-  bullet(`Quarters before 2024, quarters not reported yet, and reported numbers of 0 (a percentage miss is undefined).${s.excluded.quarters ? ` ${plural(s.excluded.quarters, "contract-quarter")} left out by hand.` : ""}`);
-  heading("Limits", 2);
-  bullet("Kalshi only has markets for some companies and some figures, so the sample is small and not a random draw of M Science's coverage.");
-  bullet("The backtest does not move the order book after our own purchases, and treats each estimate as having fresh money. Real trading would get worse prices on large orders.");
-  bullet(`Under ${HINT_N} contract-quarters any result is a hint, not a result. p-values under 0.05 mean a gap is unlikely to be luck; they do not say the gap is large.`);
-  bullet("Every number was computed on one machine from the file and public Kalshi data; the full rule book is in the dashboard's \"How it's calculated\" tab.");
+  // ── 4. methods ──
+  newPage();
+  heading("4. Methods and reproducibility");
+  heading("Linking and timing requirements", 2);
+  bullet("Match by company, metric definition, and fiscal period. Check that the metric and strike units agree.");
+  bullet(`For trusted fiscal period ends, require the indexed report day or, if unavailable, settlement to occur ${s.rules.fiscalWindowDays[0]}–${s.rules.fiscalWindowDays[1]} days later.`);
+  bullet("Require the forecast or consensus to fall within the strike range, allowing a margin equal to the larger of the range's width and 25% of the largest absolute strike.");
+  bullet("Set the market observation cutoff to the supplied timestamp. Raw export timestamps are proxies. When the record provides only a date, use 23:59 New York time on the preceding day.");
+  bullet(`When Kalshi's close is known, require an exact and verified cutoff more than ${s.rules.nearCloseHours} hours before close. Date-only and unverified cutoffs must precede close.`);
 
-  // ── appendix ──
-  if (s.rows.length) {
-    newPage();
-    heading("Appendix A. Every scored contract-quarter");
-    para("One row per contract-quarter. Off by = |forecast - reported| / |reported|, averaged over the estimates for that quarter. Sorted by name.", { size: 10.5 });
-    table([{ head: "Contract-quarter", w: 222 }, { head: "Estimates", w: 56, align: "r" }, { head: "M Science off by", w: 76, align: "r" }, { head: "Kalshi off by", w: 66, align: "r" }, { head: "Closer", w: CW - 420 }],
-      [...s.rows].sort((p, q) => p.label.localeCompare(q.label)).map((r) => [r.label, String(r.updates), pct(r.mErr), pct(r.kErr),
-        r.mErr < r.kErr ? { t: "M Science", color: C.client, bold: true } : r.mErr > r.kErr ? { t: "Kalshi", color: C.kalshi, bold: true } : { t: "tied", color: C.muted }]), 9);
-  }
+  heading("Estimating the Kalshi forecast", 2);
+  bullet(`**Select one price per strike.** Use the midpoint of the latest two-sided quote at or before the cutoff when the spread is at most ${s.rules.spreadCapCents}¢. Otherwise use the last trade at or before the cutoff.`);
+  bullet(`**Exclude stale and missing prices.** Discard selected prices more than ${s.rules.staleHours} hours old. Require at least two remaining strike prices.`);
+  bullet("**Pool adjacent strikes when prices rise with the threshold.** A higher threshold should be harder to exceed. Average the pooled prices, weighting by contracts traded through the cutoff (minimum weight one). Bound the smoothed prices to 1–99¢.");
+  bullet(s.methodLabel === "50% threshold"
+    ? "**Read the 50% threshold.** Interpolate between the strikes that bracket 50¢. If the smoothed prices do not reach 50¢ within the observed strike range, this method provides no forecast."
+    : "**Estimate the distribution mean.** Convert the smoothed exceedance probabilities to normal quantiles and regress those quantiles on strike. Take the negative intercept divided by the slope. A positive slope is required.");
+
+  heading("Statistical analysis", 2);
+  bullet("Include a paired update when both forecasts are available and the reported value is finite and nonzero. Average the paired errors within each quarter before testing the mean difference.");
+  bullet("For the direction check, subtract the Kalshi forecast from the M Science forecast and from the reported value. Scale both gaps by the magnitude of the reported value and average each gap within the quarter. Count matching signs as hits and omit ties. Test the hit rate against 50%.");
+  bullet("The paired t-test assumes independent quarter-level differences. Quarters can share companies and market conditions. Timing and volume breakdowns are exploratory.");
+  bullet(`The report publishes aggregate outcomes and sample counts. ${suppressed}`);
+
+  heading("Data and reproducibility", 2);
+  para("Inputs were the local M Science export, Kalshi rules and prices, and Predexon order books. Simulated purchases leave later order books unchanged.", { size: 10 });
+  para(`Run ID ${s.provenance.runId}. Analysis revision ${s.provenance.analysisRevision}. Kalshi match index ${s.provenance.indexVersion}, built ${s.provenance.indexBuiltAt}.`, { size: 10 });
 
   // ── running header and page numbers ──
   const pages = doc.getPages();
