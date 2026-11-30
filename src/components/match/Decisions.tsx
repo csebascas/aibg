@@ -1,14 +1,20 @@
 import { useEffect, useMemo, useState } from "react";
-import { kalshiEventUrl, type IndexRow } from "../../lib/matchIndex";
+import { kalshiEventUrl, type IndexRow, type MatchIndex } from "../../lib/matchIndex";
+import { onStrikeScale } from "../../lib/linkCheck";
 import { openExternal } from "../../lib/openExternal";
 import type { PipelineResult } from "../../lib/pipeline";
 import { idxApprove, idxCandidates, idxReject } from "./idxApi";
-import { compact } from "./shared";
+import { compact, pctTxt, utc } from "./shared";
+import type { MsRow } from "../../lib/ingest";
+import { AuditLog } from "../../lib/audit";
+import { asOfFor, loadTicks, type LadderTicks } from "../../lib/prices";
+import { estimateK } from "../../lib/kEstimate";
+import { gapPct, latestRows, scaleHint } from "../../lib/reviewInfo";
 
 // Keys that need a person. Nothing is approved unless someone clicks Approve on a specific Kalshi event.
 // Only the metric NAME (not a number or row) goes to the local endpoint.
 
-interface Need { key: string; display: string; ticker: string; metric: string; fy: number; fq: number; status: "no_contract" | "pending_review"; lines: number;
+interface Need { key: string; display: string; ticker: string; metric: string; fy: number; fq: number; status: "no_contract" | "pending_review"; lines: number; ms: MsRow[];
   /** Suggested Kalshi events (best first) with the reasons the matcher found. */ suggested: Map<string, string[]>; suggestedEvents: IndexRow[] }
 
 // Metric as the file spelled it (parts.metric is lower-cased for comparing).
@@ -30,8 +36,71 @@ export function reviewTiers(res: PipelineResult): Map<string, Tier> {
   return out;
 }
 
-function Candidate({ ev, why, period, metrics, defMetric, name, onDone }: {
-  ev: IndexRow; why?: string[]; period: { fy: number; fq: number }; metrics: string[]; defMetric: string; name: string; onDone: () => Promise<void>;
+// Kalshi's 50% point (K) for one event at the time M Science published. Browser memory only; nothing is logged or sent.
+const ladders = new Map<string, Promise<LadderTicks[]>>();
+const eqCache = new Map<string, Promise<number | null>>();
+function equilibrium(ev: IndexRow, row: MsRow): Promise<number | null> {
+  const T = asOfFor(row), id = `${ev.eventTicker}|${T}`;
+  let p = eqCache.get(id);
+  if (!p) {
+    let l = ladders.get(ev.eventTicker);
+    if (!l) { l = loadTicks(ev); ladders.set(ev.eventTicker, l); }
+    p = l.then((lt) => { const k = estimateK({ row, event: ev, daysAfterPeriodEnd: null, via: "auto_similar_key" }, lt, new AuditLog()); return k.K ?? k.KMedianInterp; }).catch(() => null);
+    eqCache.set(id, p);
+  }
+  return p;
+}
+const gapTxt = (g: number | null) => (g === null ? "" : ` (${g > 0 ? "+" : ""}${pctTxt(g, 0)})`);
+const val = (v: number | null, unit: string) => (v === null ? "–" : `${compact(v)}${unit ? ` ${unit}` : ""}`);
+
+/** Side-by-side numbers so a reviewer can see whether M Science and Kalshi describe the same metric. */
+function Compare({ ev, rows, metric }: { ev: IndexRow; rows: MsRow[]; metric: string }) {
+  const [eq, setEq] = useState<(number | null | undefined)[]>([]);
+  const [all, setAll] = useState(false);
+  const list = useMemo(() => latestRows(rows, 5), [rows]);
+  useEffect(() => {
+    let live = true;
+    setEq([]);
+    list.forEach((r, i) => equilibrium(ev, r).then((v) => { if (live) setEq((a) => { const b = [...a]; b[i] = v; return b; }); }));
+    return () => { live = false; };
+  }, [ev, list]);
+  if (!list.length) return null;
+  const r = list[0], K = eq[0], unit = r.unit && r.unit.toLowerCase() !== "unknown" ? r.unit : "";
+  // Kalshi stores "236 million" as 236: put it on the strike scale, as the link check does.
+  const settled = onStrikeScale(ev.settlementValue, ev.strikes);
+  // The reported number is the same for every estimate of the quarter; take it from whichever row carries it.
+  const A = rows.find((x) => x.A !== null)?.A ?? null;
+  const hint = scaleHint(r.M, K) || scaleHint(A, settled);
+  return (
+    <div className="mt-compare">
+      <table>
+        <tbody>
+          <tr><th>Metric name</th><td><span className="mt-mscience">M Science</span> &ldquo;{metric}&rdquo;</td><td><span className="mt-kalshi">Kalshi</span> &ldquo;{ev.kalshiMetricPhrase || ev.kalshiTitle}&rdquo;</td></tr>
+          <tr><th title="M Science's latest estimate for this quarter">Estimate</th><td><span className="mt-mscience">M Science</span> {val(r.M, unit)}<span className="muted"> · published {r.estimateTs ? utc(r.estimateTs) : r.estimateDate}</span></td>
+            <td title="The value where Kalshi's 'above X?' prices cross 50%, at the time M Science published its estimate"><span className="mt-kalshi">Kalshi</span> middle guess (50% point): {K === undefined ? "loading…" : K === null ? "no Kalshi prices at that time" : <>{compact(K)}{gapTxt(gapPct(r.M, K))}</>}</td></tr>
+          <tr><th title="Reported is the real result from the file; Kalshi's number is what the market settled at">Result</th><td><span className="mt-mscience">M Science</span> reported: {val(A, unit)}</td>
+            <td><span className="mt-kalshi">Kalshi</span> settled: {settled === null ? "not settled" : <>{compact(settled)}{gapTxt(gapPct(A, settled))}</>}</td></tr>
+        </tbody>
+      </table>
+      <p className="muted" style={{ margin: "2px 0 0" }}>Percentages show how far M Science is from Kalshi. Close numbers suggest the same metric.</p>
+      {hint && <p className="mt-warn" style={{ margin: "4px 0 0" }}>{hint}</p>}
+      {list.length > 1 && (
+        <details open={all} onToggle={(e) => setAll((e.currentTarget as HTMLDetailsElement).open)}>
+          <summary>Last {list.length} estimates</summary>
+          <table>
+            <thead><tr><th>Published</th><th>M Science estimate</th><th>Kalshi 50% point then</th></tr></thead>
+            <tbody>{list.map((x, i) => (
+              <tr key={x.line}><td>{x.estimateTs ? utc(x.estimateTs) : x.estimateDate}</td><td>{val(x.M, unit)}</td><td>{eq[i] === undefined ? "loading…" : eq[i] === null ? "no prices then" : <>{compact(eq[i])}{gapTxt(gapPct(x.M, eq[i]))}</>}</td></tr>
+            ))}</tbody>
+          </table>
+        </details>
+      )}
+    </div>
+  );
+}
+
+function Candidate({ ev, why, period, metrics, defMetric, name, ms, onDone }: {
+  ms: MsRow[]; ev: IndexRow; why?: string[]; period: { fy: number; fq: number }; metrics: string[]; defMetric: string; name: string; onDone: () => Promise<void>;
 }) {
   const [metric, setMetric] = useState(defMetric);
   const [rejecting, setRejecting] = useState(false);
@@ -64,6 +133,7 @@ function Candidate({ ev, why, period, metrics, defMetric, name, onDone }: {
       <div className="muted">
         <code>{ev.eventTicker}</code> · FY{ev.fiscalYear ?? "?"} {ev.fiscalQuarter === 0 ? "full year" : `Q${ev.fiscalQuarter ?? "?"}`} · Kalshi calls it &ldquo;{ev.kalshiMetricPhrase ?? "?"}&rdquo; · {strikeRange(ev.strikes)}
       </div>
+      <Compare ev={ev} rows={ms} metric={defMetric} />
       <a href={kalshiEventUrl(ev.eventTicker)} target="_blank" rel="noreferrer" onClick={(e) => { e.preventDefault(); openExternal(kalshiEventUrl(ev.eventTicker)); }}>Open Kalshi event ↗</a>
       <details>
         <summary>Kalshi rules text</summary>
@@ -94,8 +164,10 @@ function Candidate({ ev, why, period, metrics, defMetric, name, onDone }: {
   );
 }
 
-function NeedBlock({ need, sameQuarter, metrics, name, rev, open, onToggle, onDone }: {
+function NeedBlock({ need, sameQuarter, metrics, name, rev, open, byEvent, onToggle, onDone }: {
   need: Need; sameQuarter: boolean; metrics: string[]; name: string; rev: number; open: boolean; onToggle: (o: boolean) => void; onDone: () => Promise<void>;
+  /** The loaded (parsed) index: the endpoint returns raw rows whose strikes are not yet scaled to base units. */
+  byEvent: Map<string, IndexRow>;
 }) {
   const [cands, setCands] = useState<IndexRow[] | null>(null);
   const [wide, setWide] = useState(false);
@@ -107,10 +179,10 @@ function NeedBlock({ need, sameQuarter, metrics, name, rev, open, onToggle, onDo
     idxCandidates(need.ticker, wide ? undefined : need.fy, wide ? undefined : need.fq).then((c) => {
       if (!live) return;
       if (!c) { setFailed(true); return; }
-      setFailed(false); setCands(c);
+      setFailed(false); setCands(c.map((e) => byEvent.get(e.eventTicker) ?? e));
     });
     return () => { live = false; };
-  }, [open, wide, rev, need.ticker, need.fy, need.fq]);
+  }, [open, wide, rev, need.ticker, need.fy, need.fq, byEvent]);
 
   const sorted = useMemo(() => {
     const same = (e: IndexRow) => e.fiscalYear === need.fy && e.fiscalQuarter === need.fq;
@@ -130,21 +202,22 @@ function NeedBlock({ need, sameQuarter, metrics, name, rev, open, onToggle, onDo
         {failed && <p className="mt-warn">Could not load Kalshi events for {need.ticker}.</p>}
         {!failed && cands === null && <p className="muted">Loading…</p>}
         {cands && !sorted.length && <p className="muted">No Kalshi events found for {need.ticker}{wide ? "" : ` in FY${need.fy} Q${need.fq}`}.</p>}
-        {sorted.map((ev) => <Candidate key={ev.eventTicker} ev={ev} why={need.suggested.get(ev.eventTicker)} period={{ fy: need.fy, fq: need.fq }} metrics={metrics} defMetric={need.metric} name={name} onDone={onDone} />)}
+        {sorted.map((ev) => <Candidate key={ev.eventTicker} ev={ev} why={need.suggested.get(ev.eventTicker)} period={{ fy: need.fy, fq: need.fq }} metrics={metrics} defMetric={need.metric} name={name} ms={need.ms} onDone={onDone} />)}
         {!wide && <button className="btn" style={{ marginTop: 6 }} onClick={() => setWide(true)}>Show other periods of {need.ticker}</button>}
       </div>
     </details>
   );
 }
 
-export function Decisions({ res, name, onName, onChanged, priority = new Set<string>() }: {
-  res: PipelineResult; name: string; onName: (n: string) => void; onChanged: () => Promise<void>;
+export function Decisions({ res, index, name, onName, onChanged, priority = new Set<string>() }: {
+  res: PipelineResult; index: MatchIndex; name: string; onName: (n: string) => void; onChanged: () => Promise<void>;
   /** Keys where Kalshi has an event for the same ticker and quarter: shown first. */
   priority?: Set<string>;
 }) {
   const [open, setOpen] = useState<Set<string>>(new Set());
   const [rev, setRev] = useState(0);
   const [max, setMax] = useState(30);
+  const byEvent = useMemo(() => new Map(index.rows.map((r) => [r.eventTicker, r])), [index]);
 
   const { needs, unlikely, none, metricsBy } = useMemo(() => {
     const m = new Map<string, Need>();
@@ -152,11 +225,11 @@ export function Decisions({ res, name, onName, onChanged, priority = new Set<str
       if ((r.status !== "no_contract" && r.status !== "pending_review") || !r.row) continue;
       const p = r.row.parts;
       const n = m.get(r.key);
-      if (n) n.lines++;
+      if (n) { n.lines++; n.ms.push(r.row); }
       else {
         const rc = res.selection.reviewCandidates.find((c) => c.row.matchKey === r.key);
         const suggested = new Map<string, string[]>((rc?.events ?? []).map((e, i) => [e.eventTicker, rc?.why?.[i] ?? []]));
-        m.set(r.key, { key: r.key, display: r.keyDisplay, ticker: p.ticker, metric: metricOf(r.keyDisplay, p.metric), fy: p.fiscalYear, fq: p.fiscalQuarter, status: r.status, lines: 1, suggested, suggestedEvents: rc?.events ?? [] });
+        m.set(r.key, { key: r.key, display: r.keyDisplay, ticker: p.ticker, metric: metricOf(r.keyDisplay, p.metric), fy: p.fiscalYear, fq: p.fiscalQuarter, status: r.status, lines: 1, ms: [r.row], suggested, suggestedEvents: rc?.events ?? [] });
       }
     }
     const mb = new Map<string, string[]>();
@@ -174,7 +247,7 @@ export function Decisions({ res, name, onName, onChanged, priority = new Set<str
   const [showUnlikely, setShowUnlikely] = useState(false);
   const [showNone, setShowNone] = useState(false);
   const block = (n: Need) => (
-    <NeedBlock key={n.key} need={n} sameQuarter={priority.has(n.key)} metrics={metricsBy.get(n.ticker) ?? [n.metric]} name={name} rev={rev} open={open.has(n.key)}
+    <NeedBlock key={n.key} need={n} sameQuarter={priority.has(n.key)} metrics={metricsBy.get(n.ticker) ?? [n.metric]} name={name} rev={rev} open={open.has(n.key)} byEvent={byEvent}
       onToggle={(o) => setOpen((s) => { const t = new Set(s); if (o) t.add(n.key); else t.delete(n.key); return t; })} onDone={done} />
   );
 

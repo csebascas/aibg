@@ -121,7 +121,7 @@ export function MatchPage() {
     {tab === "matching" && (res && index ? <>
       <LinkReview rows={linkRows} excluded={excludedKeys} onToggle={toggleExcluded} onExclude={(keys) => setExcludedKeys((old) => new Set([...old, ...keys]))} name={reviewer} onChanged={rerun} />
       <Funnel keys={funnel} likely={likely} />
-      <Decisions res={res} name={reviewer} onName={setReviewer} onChanged={rerun} priority={sameQuarter} />
+      <Decisions res={res} index={index} name={reviewer} onName={setReviewer} onChanged={rerun} priority={sameQuarter} />
       <AutoLinked res={res} name={reviewer} onChanged={rerun} />
       <BlockedList keys={funnel} />
       {baseline && <p className="muted">Reference list from the PM review: {baseline.approvedMappings} of {baseline.expectedContractQuarters} contract-quarters have an approved Kalshi event.</p>}
