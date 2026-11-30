@@ -72,7 +72,7 @@ export function LinkReview({ rows, excluded, onToggle, onExclude, name, onChange
   const reject = async (r: LinkRow) => {
     setBusy(r.key); setMsg(null);
     const ok = await idxReject(r.ev.eventTicker, name.trim(), `Kalshi settles on a different number than this M Science metric (${r.check.verdict})`);
-    if (!ok?.ok) setMsg("That did not save. Is the dev server running (npm run dev)?"); else await onChanged();
+    if (!ok.ok) setMsg(`That did not save: ${ok.error}`); else await onChanged();
     setBusy(null);
   };
   return <section className="card card-pad mt-linkreview" aria-labelledby="lr-title">

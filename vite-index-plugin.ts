@@ -167,12 +167,14 @@ export function createIdxHandler(o: IdxOptions) {
     const msFq = typeof b.msFiscalQuarter === "number" && [1, 2, 3, 4].includes(b.msFiscalQuarter) ? b.msFiscalQuarter : null;
     const shifted = msFy !== null && msFq !== null && (msFy !== row.fiscalYear || msFq !== row.fiscalQuarter);
     const key = shifted ? `${row.ticker}|${metric}|${msFy}|Q${msFq}` : `${row.ticker}|${metric}|${row.fiscalYear}|Q${row.fiscalQuarter}`;
-    const cw = await o.run(o.python, [kidx, "crosswalk-add", `--ticker=${row.ticker}`, `--phrase=${row.kalshiMetricPhrase}`, `--metric=${metric}`, `--crosswalk=${o.crosswalkPath}`]);
-    if (cw.code !== 0) throw pyFail(cw);
+    // Approve FIRST: it validates the key and writes nothing when it refuses. The phrase list is a convenience for
+    // other quarters, so a clash there must not block (or, written first, leave a stray row behind that blocks every retry).
     const args = [kidx, "approve", eventTicker, `--by=${by}`, `--key=${key}`, ...(shifted ? ["--period-shift"] : [])];
     if (note) args.push(`--note=${note}`);
     const ap = await o.run(o.python, args);
     if (ap.code !== 0) throw pyFail(ap);
+    const cw = await o.run(o.python, [kidx, "crosswalk-add", `--ticker=${row.ticker}`, `--phrase=${row.kalshiMetricPhrase}`, `--metric=${metric}`, `--crosswalk=${o.crosswalkPath}`]);
+    if (cw.code !== 0) return { ok: true, row: findEvent(eventTicker).row, warning: `Approved. Not remembered for other quarters: ${pyFail(cw).message}` };
     return { ok: true, row: findEvent(eventTicker).row };
   }
 

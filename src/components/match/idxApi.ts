@@ -15,6 +15,17 @@ async function json<T>(p: Promise<Response>): Promise<T | null> {
     return (await r.json()) as T;
   } catch { return null; }
 }
+/** Review writes: never null. On failure `error` carries the server's own reason (already scrubbed of credentials). */
+export interface IdxReview { ok: boolean; row?: IndexRow; warning?: string; error?: string }
+async function review(url: string, body: unknown): Promise<IdxReview> {
+  try {
+    const r = await post(url, body);
+    const j = (r.headers.get("content-type") ?? "").includes("json") ? await r.json().catch(() => null) as IdxReview | { error?: unknown } | null : null;
+    if (r.ok && j && (j as IdxReview).ok) return j as IdxReview;
+    if (j && typeof (j as { error?: unknown }).error === "string") return { ok: false, error: (j as { error: string }).error };
+    return { ok: false, error: j ? "The server said no without a reason." : "No answer from the local server. Buttons only work while `npm run dev` is running." };
+  } catch { return { ok: false, error: "Could not reach the local server. Is `npm run dev` running?" }; }
+}
 const post = (url: string, body: unknown) =>
   fetch(url, { method: "POST", headers: { "Content-Type": "application/json" }, body: JSON.stringify(body) });
 
@@ -27,9 +38,9 @@ export const idxCandidates = (ticker: string, fy?: number, fq?: number) => {
 };
 /** period: M Science's fiscal year/quarter when it differs by one quarter from Kalshi's label (fiscal vs calendar). */
 export const idxApprove = (eventTicker: string, mscienceMetric: string, by: string, note?: string, period?: { fy: number; fq: number }) =>
-  json<{ ok: boolean; row?: IndexRow }>(post("/api/idx/approve", { eventTicker, mscienceMetric, by, ...(note ? { note } : {}), ...(period ? { msFiscalYear: period.fy, msFiscalQuarter: period.fq } : {}) }));
+  review("/api/idx/approve", { eventTicker, mscienceMetric, by, ...(note ? { note } : {}), ...(period ? { msFiscalYear: period.fy, msFiscalQuarter: period.fq } : {}) });
 export const idxReject = (eventTicker: string, by: string, note: string) =>
-  json<{ ok: boolean }>(post("/api/idx/reject", { eventTicker, by, note }));
+  review("/api/idx/reject", { eventTicker, by, note });
 export const idxRefresh = (tickers: string[], seriesFor: Record<string, string[]> = {}) => json<{ jobId: string }>(post("/api/idx/refresh", { tickers, seriesFor }));
 export const idxJob = (id: string) => json<IdxJob>(fetch(`/api/idx/job?id=${encodeURIComponent(id)}`));
 export const idxCatalog = () => json<PublicKalshiSeries[]>(fetch("/api/idx/catalog"));

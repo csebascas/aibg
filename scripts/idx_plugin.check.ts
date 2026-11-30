@@ -22,8 +22,10 @@ fs.writeFileSync(path.join(root, "public/data/contracts/match_index.json"), JSON
 
 const calls: string[][] = [];
 let gate: (() => void) | null = null;
+let failSub: { sub: string; line: string } | null = null; // make one script subcommand refuse
 const run: Runner = async (_c, args, onLine) => {
   calls.push(args);
+  if (failSub && args[1] === failSub.sub) return { code: 1, lines: [failSub.line] };
   onLine?.("hello"); 
   if (args[0].endsWith("sync_store.py") && gate === null) await new Promise<void>((r) => { gate = r; });
   return { code: 0, lines: args.includes("update") ? ["wrote x: 4 events"] : [] };
@@ -54,11 +56,20 @@ ok((await post("/approve", { ...good, eventTicker: "NOPE" })).status === 404, "u
 ok((await post("/approve", { ...good, eventTicker: "KXCOSTUNC" })).status === 422, "unclear refused");
 ok(calls.length === 0, "nothing spawned for refused requests");
 r = await post("/approve", good);
-ok(r.status === 200 && calls.length === 2, "approve runs crosswalk-add then approve");
-ok(calls[0][1] === "crosswalk-add" && calls[0].includes("--ticker=COST") && calls[0].includes("--phrase=total revenue") && calls[0].includes(`--crosswalk=${cw}`), "crosswalk-add args");
-ok(calls[1][1] === "approve" && calls[1].includes("--key=COST|Total Revenue|2027|Q1") && calls[1].includes("--by=Ana"), "approve key from the event's own period");
+ok(r.status === 200 && calls.length === 2, "approve runs approve then crosswalk-add");
+ok(calls[1][1] === "crosswalk-add" && calls[1].includes("--ticker=COST") && calls[1].includes("--phrase=total revenue") && calls[1].includes(`--crosswalk=${cw}`), "crosswalk-add args");
+ok(calls[0][1] === "approve" && calls[0].includes("--key=COST|Total Revenue|2027|Q1") && calls[0].includes("--by=Ana"), "approve key from the event's own period");
 calls.length = 0;
-ok((await post("/approve", { ...good, eventTicker: "KXCOSTANN" })).status === 200 && calls[1]?.includes("--key=COST|Total Revenue|2027|Q0"), "a yearly market is approved as Q0, the full fiscal year");
+ok((await post("/approve", { ...good, eventTicker: "KXCOSTANN" })).status === 200 && calls[0]?.includes("--key=COST|Total Revenue|2027|Q0"), "a yearly market is approved as Q0, the full fiscal year");
+// a refused approve must leave NO crosswalk row behind (it used to, and then every retry with another metric was refused) and must pass the reason on
+calls.length = 0; failSub = { sub: "approve", line: "--key disagrees with the ticker / period" };
+r = await post("/approve", good); j = await r.json();
+ok(r.status === 422 && /disagrees/.test(j.error) && calls.length === 1 && calls[0][1] === "approve", "refused approve writes no crosswalk row and returns the script's reason");
+// a crosswalk clash after a good approve must not undo or hide the approval
+calls.length = 0; failSub = { sub: "crosswalk-add", line: "already mapped to a different metric" };
+r = await post("/approve", good); j = await r.json();
+ok(r.status === 200 && j.ok && /already mapped/.test(j.warning), "crosswalk clash is a warning, not a failure");
+failSub = null;
 ok((await post("/reject", { eventTicker: "KXCOSTREV-26NOV", by: "Ana" })).status === 400, "reject needs a note");
 ok((await post("/reject", { eventTicker: "KXCOSTREV-26NOV", by: "Ana", note: "wrong" })).status === 200, "reject");
 

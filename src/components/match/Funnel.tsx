@@ -99,7 +99,7 @@ export function AutoLinked({ res, name, onChanged }: { res: PipelineResult; name
   const reject = async (ev: IndexRow) => {
     setBusy(ev.eventTicker); setMsg(null);
     const r = await idxReject(ev.eventTicker, name.trim(), "Wrong automatic link (spot check)");
-    if (!r?.ok) setMsg("That did not save. Is the dev server running (npm run dev)?");
+    if (!r.ok) setMsg(`That did not save: ${r.error}`);
     else await onChanged();
     setBusy(null);
   };

@@ -45,8 +45,9 @@ function Candidate({ ev, why, period, metrics, defMetric, name, onDone }: {
   const act = async (kind: "approve" | "reject") => {
     setWorking(true); setMsg(null);
     const r = kind === "approve" ? await idxApprove(ev.eventTicker, metric, name.trim(), undefined, shifted ? period : undefined) : await idxReject(ev.eventTicker, name.trim(), reason.trim());
-    if (!r || !r.ok) { setMsg("That did not save. Try again or use the terminal command."); setWorking(false); return; }
+    if (!r.ok) { setMsg(`That did not save: ${r.error}`); setWorking(false); return; }
     setRejecting(false); setReason("");
+    if (r.warning) setMsg(r.warning);
     await onDone();
     setWorking(false);
   };
