@@ -150,6 +150,9 @@
 .mt-chart-title { display: flex; justify-content: space-between; color: var(--ink-2); font-size: 12px; padding: 1px 3px 5px; }.mt-chart-title b { color: var(--ink); }
 .mt-q-point { cursor: pointer; transform-origin: center; animation: mt-point-in 260ms ease-out both; }.mt-q-point:nth-of-type(2) { animation-delay: 80ms; }.mt-q-point:nth-of-type(3) { animation-delay: 140ms; }.mt-q-point:nth-of-type(4) { animation-delay: 200ms; }.mt-q-point:nth-of-type(5) { animation-delay: 260ms; }.mt-q-point:hover circle, .mt-q-point:hover rect { stroke: var(--ink); stroke-width: 2; }
 .mt-quarter-legend { display: flex; flex-wrap: wrap; gap: 12px; font-size: 11.5px; color: var(--ink-2); }.mt-quarter-legend span { display: inline-flex; gap: 5px; align-items: center; }.mt-quarter-legend i { display: inline-block; width: 9px; height: 9px; }
+.mt-quarter-legend i.mt-q-m-fill { background: var(--client); }
+.mt-quarter-legend i.mt-q-k-fill { background: var(--ink-2); }
+.mt-quarter-legend i.mt-q-actual-swatch { width: 15px; height: 0; border-radius: 0; background: none; }
 .mt-timeline { display: grid; gap: 5px; max-height: 265px; overflow: auto; }
 .mt-timeline-labels { display: grid; grid-template-columns: 1.45fr .75fr 1fr 1fr 1.2fr; gap: 8px; padding: 0 9px 5px; color: var(--muted); font-size: 10.5px; text-transform: uppercase; letter-spacing: .04em; }
 .mt-timeline button { display: grid; grid-template-columns: 1.45fr .75fr 1fr 1fr 1.2fr; gap: 8px; align-items: center; text-align: left; padding: 9px; border: 1px solid var(--grid); border-radius: 7px; background: var(--surface); color: var(--ink); font: inherit; cursor: pointer; transition: background 140ms ease, border-color 140ms ease; }
