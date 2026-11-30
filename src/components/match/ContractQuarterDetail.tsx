@@ -62,7 +62,7 @@ export function ContractQuarterDetail({ res, contractKey, method, onTrace }: { r
     <div className="mt-timeline-labels"><span>Published</span><span>M Science</span><span>Kalshi then</span><span>Actual</span><span>Result</span></div><div className="mt-timeline" role="list" aria-label="Estimate timeline">{moments.map((m) => <button key={m.row.row!.line} role="listitem" className={m.row.row!.line === activeLine ? "active" : ""} onClick={() => pick(m)}><time>{published(m)}</time><b>{compact(m.M)}</b><span><b>{compact(m.K)}</b></span><span><b>{compact(m.A)}</b></span><strong className={m.delta < 0 ? "win-m" : m.delta > 0 ? "win-k" : ""}>{m.delta < 0 ? `M Science closer · ${pctTxt(Math.abs(m.delta))}` : m.delta > 0 ? `Kalshi closer · ${pctTxt(m.delta)}` : "Same miss"}</strong></button>)}</div>
     <div className="mt-selected-moment"><span>Selected estimate</span><b>{published(active)}</b><span>M Science <b>{compact(active.M)}</b> · Kalshi then <b>{compact(active.K)}</b> · actual <b>{compact(active.A)}</b></span></div>
     <Rebuild row={active.row} res={res} method={method} />
-    <details className="mt-how mt-price-evidence"><summary><b>View every Kalshi &ldquo;above X?&rdquo; price used at this time</b></summary><AtThatMoment row={active.row} /></details>
+    <details className="mt-how mt-price-evidence"><summary><b>View every Kalshi &ldquo;above X?&rdquo; price used at this time</b></summary><AtThatMoment row={active.row} method={method} /></details>
     <PdfChart row={active.row} />
   </section>;
 }

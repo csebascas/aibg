@@ -25,13 +25,13 @@ export function Rebuild({ row, res, method }: { row: PipelineRow; res: PipelineR
     <ol>
       <li><b>Kalshi&rsquo;s number (K).</b>{" "}
         {method === "median" && cross ? <>The cleaned chance of &ldquo;above&rdquo; drops past 50% between {compact(cross[0].strike)} ({p0(cross[0].clean)}) and {compact(cross[1].strike)} ({p0(cross[1].clean)}). Draw a straight line between them:
-          <code className="mt-eq">K = {compact(cross[0].strike, 6)} + ({p0(cross[0].clean)} − 50%) ÷ ({p0(cross[0].clean)} − {p0(cross[1].clean)}) × ({compact(cross[1].strike, 6)} − {compact(cross[0].strike, 6)}) = <b>{compact(K, 6)}</b></code></>
-          : method === "median" ? <>K = {compact(K, 6)} (the 50% point sits exactly on a strike).</>
-          : <>K = centre of the bell curve fitted to the ladder = <b>{compact(K, 6)}</b>.</>}
+          <code className="mt-eq">K = {compact(cross[0].strike, 4)} + ({p0(cross[0].clean)} − 50%) ÷ ({p0(cross[0].clean)} − {p0(cross[1].clean)}) × ({compact(cross[1].strike, 4)} − {compact(cross[0].strike, 4)}) = <b>{compact(K, 4)}</b></code></>
+          : method === "median" ? <>K = {compact(K, 4)} (the 50% point sits exactly on a strike).</>
+          : <>K = centre of the bell curve fitted to the ladder = <b>{compact(K, 4)}</b>.</>}
       </li>
-      <li><b>How far off each one was</b> (share of the reported number {compact(A, 6)}):
-        <code className="mt-eq">M Science: |{compact(M, 6)} − {compact(A, 6)}| ÷ {compact(Math.abs(A), 6)} = <b>{pctTxt(eM, 2)}</b></code>
-        <code className="mt-eq">Kalshi: |{compact(K, 6)} − {compact(A, 6)}| ÷ {compact(Math.abs(A), 6)} = <b>{pctTxt(eK, 2)}</b></code>
+      <li><b>How far off each one was</b> (share of the reported number {compact(A, 4)}):
+        <code className="mt-eq">M Science: |{compact(M, 4)} − {compact(A, 4)}| ÷ {compact(Math.abs(A), 4)} = <b>{pctTxt(eM, 2)}</b></code>
+        <code className="mt-eq">Kalshi: |{compact(K, 4)} − {compact(A, 4)}| ÷ {compact(Math.abs(A), 4)} = <b>{pctTxt(eK, 2)}</b></code>
         <code className="mt-eq">Difference = {pctTxt(eM, 2)} − {pctTxt(eK, 2)} = <b>{pctTxt(d, 2)}</b> → {d < 0 ? "M Science closer" : d > 0 ? "Kalshi closer" : "tie"}</code>
       </li>
       <li><b>Right side of Kalshi?</b> M Science was {sM > 0 ? "above" : sM < 0 ? "below" : "equal to"} K; the reported number came in {sA > 0 ? "above" : sA < 0 ? "below" : "exactly at"} K →{" "}

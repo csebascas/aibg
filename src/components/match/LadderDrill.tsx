@@ -83,7 +83,7 @@ export function LadderDrill({ row, res, method, onClose, embedded = false }: { r
       </div>
       <p className="muted" style={{ marginTop: 6 }}>Each dot is one &ldquo;above X?&rdquo; contract. The market&rsquo;s middle guess K sits where the curve crosses 50%. Orange is Kalshi, purple is M Science.</p>
       </div>
-      <AtThatMoment row={row} />
+      <AtThatMoment row={row} method={method} />
       </div>
       <PdfChart row={row} />
       <HowWeGotK row={row} res={res} />
