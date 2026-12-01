@@ -109,6 +109,25 @@ bad({ type: "MID_QUARTER" }, "estimate_type");
   ok(r.clean[0].estimateDate === "2025-08-06" && r.clean[0].estimateTs === null && r.clean[0].dateOnly, "time-only last modified becomes a date-only observation");
 }
 
+// LAST_MODIFIED is a bulk save time: revisions sharing it but dated differently by START_DATE are separate
+// estimates, never duplicates. Units never mix inside a key's pivot, and half-year rows are not quarters.
+{
+  const h = "METRIC_VALUE,START_DATE,END_DATE,LAST_MODIFIED,AF_METRIC_UNIT,AF_YEAR_NUM,AF_QUARTER_NUM,TICKER_SYMBOL,METRIC_NAME,METRIC_TYPE,PERIOD";
+  const raw = [
+    "9.1,2026-08-01,2026-08-01,2026-11-20 03:00,USD (B),2026,3,ZZZZ,Total Widgets,Estimate,fiscal_quarter",
+    "9.3,2026-09-01,2026-09-01,2026-11-20 03:00,USD (B),2026,3,ZZZZ,Total Widgets,Estimate,fiscal_quarter",
+    "8.0,2026-08-15,2026-08-15,2026-11-20 03:00,USD (B),2026,3,ZZZZ,Total Widgets,Consensus,fiscal_quarter",
+    "7700,2026-10-20,2026-10-20,2026-11-20 03:00,USD (M),2026,3,ZZZZ,Total Widgets,Reported,fiscal_quarter",
+    "9.9,2026-10-21,2026-10-21,2026-11-20 03:00,EUR (B),2026,3,ZZZZ,Total Widgets,Reported,fiscal_quarter",
+    "19,2026-09-01,2026-09-01,2026-11-20 03:00,USD (B),2026,1,ZZZZ,Total Widgets,Estimate,fiscal_semiannual",
+  ].join("\n");
+  const { r } = run(raw, h);
+  ok(r.clean.length === 2 && r.dropped.length === 0, "revisions on different START_DATEs survive a shared LAST_MODIFIED; half-year row skipped");
+  ok(r.clean.map((x) => x.estimateDate).join() === "2026-08-01,2026-09-01" && r.clean.every((x) => x.dateOnly), "START_DATE is the date-only forecast time");
+  ok(r.clean[0].C === null && r.clean[1].C === 8e9, "a consensus dated after the estimate is not attached");
+  ok(r.clean.every((x) => x.A !== null && Math.abs(x.A - 7.7e9) < 1), "an actual in another scale of the same unit is rescaled; another currency never attaches");
+}
+
 // Missing required column.
 { const a = new AuditLog("t"); const r = ingestMScienceCsv("match_key,unit\nx,USD\n", a); ok(r.clean.length === 0 && r.rejected.some((x) => x.column === "tier"), "missing column reported"); }
 

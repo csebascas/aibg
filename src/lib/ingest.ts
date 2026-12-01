@@ -117,15 +117,10 @@ function rawMscienceToCanonicalCsv(text: string): string | null {
   const idx = Object.fromEntries(required.map((name) => [name, col(name)])) as Record<string, number>;
   const entityNameCol = col("entity_name");
   const get = (cells: string[], name: string) => cells[idx[name]]?.trim() ?? "";
-  const timestamp = (lastModified: string, startDate: string) => {
-    if (parseEstimateTs(lastModified)) return lastModified;
-    const date = toIsoDate(startDate);
-    if (!date) return lastModified;
-    // A time-only cell has no hour or timezone. Do not fabricate midnight and
-    // label it an exact publication time; use the conservative date-only rule.
-    if (/^(\d{1,2}):(\d{2})(?::\d{2})?(?:\.\d+)?$/.test(lastModified.trim())) return date;
-    return lastModified;
-  };
+  // START_DATE (= END_DATE in M Science's pulls) is the day each estimate revision is as of. LAST_MODIFIED is a
+  // database save time (one bulk value on most rows, often years after START_DATE), so it is never used as the
+  // forecast time. A date carries no clock, so the conservative date-only as-of rule applies.
+  const timestamp = (startDate: string) => toIsoDate(startDate) ?? "";
   type SourceRow = { value: string; periodEnd: string; modified: string; unit: string; ticker: string; metric: string; year: string; quarter: string; entityName: string; kind: "estimate" | "consensus" | "reported" | "other" };
   const kindOf = (raw: string): SourceRow["kind"] => {
     const v = raw.trim().toLowerCase();
@@ -134,15 +129,25 @@ function rawMscienceToCanonicalCsv(text: string): string | null {
     return v.includes("estimate") ? "estimate" : "other";
   };
   const groups = new Map<string, SourceRow[]>();
+  const periodCol = col("period");
   for (const cells of rows) {
+    // Half-year figures carry AF_QUARTER_NUM 1/2 and would be keyed as Q1/Q2.
+    if (periodCol >= 0 && cells[periodCol]?.trim().toLowerCase() === "fiscal_semiannual") continue;
     const r: SourceRow = {
-      value: get(cells, "metric_value"), periodEnd: get(cells, "end_date"), modified: timestamp(get(cells, "last_modified"), get(cells, "start_date")), unit: get(cells, "af_metric_unit"),
+      value: get(cells, "metric_value"), periodEnd: get(cells, "end_date"), modified: timestamp(get(cells, "start_date")), unit: get(cells, "af_metric_unit"),
       ticker: get(cells, "ticker_symbol"), metric: get(cells, "metric_name"), year: get(cells, "af_year_num"), quarter: get(cells, "af_quarter_num"), entityName: entityNameCol >= 0 ? (cells[entityNameCol]?.trim() ?? "") : "", kind: kindOf(get(cells, "metric_type")),
     };
     const key = [r.ticker, r.metric, r.year, r.quarter].join("\u0000");
     const group = groups.get(key); if (group) group.push(r); else groups.set(key, [r]);
   }
   const timeOf = (r: SourceRow) => parseEstimateTs(r.modified)?.ts ?? Date.parse(r.modified) / 1000;
+  // A consensus / reported value in another scale of the estimate's unit (COUNT (K) vs COUNT (M)) is rescaled to it;
+  // another currency or unit group never attaches (null).
+  const inUnitOf = (estimate: SourceRow, r: SourceRow): string | null => {
+    if (r.unit === estimate.unit) return r.value;
+    const u = parseUnit(estimate.unit), v = parseUnit(r.unit), x = Number(r.value.replace(/,/g, ""));
+    return u && v && u.group === v.group && r.value !== "" && Number.isFinite(x) ? String((x * v.scale) / u.scale) : null;
+  };
   const out: string[][] = [];
   for (const rowsForKey of groups.values()) {
     const estimates = rowsForKey.filter((r) => r.kind === "estimate");
@@ -152,11 +157,11 @@ function rawMscienceToCanonicalCsv(text: string): string | null {
       const estimateTime = timeOf(estimate);
       // Do not attach a consensus published after this estimate; that would
       // accidentally use information unavailable at the comparison moment.
-      const eligibleConsensus = consensuses.filter((r) => Number.isFinite(estimateTime) ? timeOf(r) <= estimateTime : true);
+      const eligibleConsensus = consensuses.filter((r) => (Number.isFinite(estimateTime) ? timeOf(r) <= estimateTime : true) && inUnitOf(estimate, r) !== null);
       const consensus = [...eligibleConsensus].sort((a, b) => timeOf(b) - timeOf(a))[0];
-      const reported = [...reporteds].sort((a, b) => timeOf(b) - timeOf(a))[0];
+      const reported = reporteds.filter((r) => inUnitOf(estimate, r) !== null).sort((a, b) => timeOf(b) - timeOf(a))[0];
       const key = `${estimate.ticker}|${estimate.metric}|${estimate.year}|Q${estimate.quarter.replace(/^Q/i, "")}`;
-      out.push([key, estimate.periodEnd, "END_OF_QUARTER", estimate.modified, estimate.value, consensus?.value ?? "", reported?.value ?? "", estimate.unit, "T1", estimate.entityName]);
+      out.push([key, estimate.periodEnd, "END_OF_QUARTER", estimate.modified, estimate.value, consensus ? inUnitOf(estimate, consensus)! : "", reported ? inUnitOf(estimate, reported)! : "", estimate.unit, "T1", estimate.entityName]);
     }
   }
   return [CANONICAL_HEADER.join(","), ...out.map((r) => r.map(csvCell).join(","))].join("\n");
@@ -294,7 +299,7 @@ export function ingestMScienceCsv(text: string, audit: AuditLog): IngestResult {
   // Several MScience updates for the same contract-quarter are intentional: each is a separate
   // contemporaneous M-vs-K comparison. Only repeated snapshots (same key AND same as-of time)
   // are duplicates; retain the latest CSV line for that snapshot.
-  const snapshotId = (r: MsRow) => `${r.matchKey}\u0000${r.estimateTs ?? `date:${r.estimateDate}`}${r.sourceTimeReliable === false ? `\u0000line:${r.line}` : ""}`;
+  const snapshotId = (r: MsRow) => `${r.matchKey}\u0000${r.estimateTs ?? `date:${r.estimateDate}`}`;
   const groups = new Map<string, MsRow[]>();
   for (const r of parsed) { const id = snapshotId(r), g = groups.get(id); if (g) g.push(r); else groups.set(id, [r]); }
 

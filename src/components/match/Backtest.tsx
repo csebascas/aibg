@@ -65,6 +65,10 @@ export function Backtest({ res, excluded }: { res: PipelineResult; excluded: Set
       </div>
     </div>
 
+    {s.publications > 0 && s.eligible === 0 && s.skipped.date_only + s.skipped.unreliable_time === s.publications && <div className="mt-warn" role="note">
+      <b>This file can&rsquo;t be backtested: it has no publication clock times.</b> A raw M Science export only says which day each estimate is from, so the simulation can&rsquo;t tell whether a trade would have happened before or after M Science published. Upload a study-format CSV whose <code>estimate_ts</code> is the date and New York time of each publication (for example <code>2026-04-06 14:30</code>), before the report day and on or after Jan 8, 2026, when order-book history starts.
+    </div>}
+
     <div className="mt-kpis">
       <div className="mt-kpi lead"><span>Simulated net profit</span><b className={s.pnl > 0 ? "pos" : s.pnl < 0 ? "neg" : ""}>{usd(s.settled ? s.pnl : null)}</b><small>{s.settled} estimates with resolved fills{s.settled > 0 && ` · ${pctTxt(s.roi)} return on ${usd(s.cost + s.fees)} spent`}</small></div>
       <div className="mt-kpi"><span>Profitable publications</span><b>{s.settled ? `${s.profitable} of ${s.settled}` : "–"}</b><small>{s.losing} lost money</small></div>
@@ -84,7 +88,7 @@ export function Backtest({ res, excluded }: { res: PipelineResult; excluded: Set
     <div className="card card-pad">
       <h4 style={{ marginTop: 0 }}>Publication coverage</h4>
       <p aria-live="polite">{s.publications} linked · {s.eligible} eligible · {s.selected} selected · {s.traded} with simulated fills · {s.settled} with resolved fills</p>
-      <p className="muted">Eligibility requires a reliable publication time, an above-threshold ladder, and a time within order-book history. The source time must be verified in the study-format input. Raw export clocks are unverified. When a public report day is known, the estimate must precede 00:00 UTC on that day. First and latest select among eligible publications before checking each snapshot for fills.</p>
+      <p className="muted">Eligibility requires a reliable publication time, an above-threshold ladder, and a time within order-book history. The source time must be verified in the study-format input. Raw exports carry dates only, so they are not eligible. When a public report day is known, the estimate must precede 00:00 UTC on that day. First and latest select among eligible publications before checking each snapshot for fills.</p>
       <ul className="mt-skip">
         {skipCounts.map(([status, count]) => <li key={status}><b>{count}</b> · {PUB_STATUS_LABEL[status]}</li>)}
       </ul>

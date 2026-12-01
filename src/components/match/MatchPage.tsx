@@ -82,8 +82,12 @@ export function MatchPage() {
     finally { if (request === scoringRequest.current) setBusy(false); }
   };
 
+  // Re-read the contract list and team approvals on every upload, so a new file never runs against a stale copy.
   const onFile = async (name: string, text: string) => {
-    if (index) await score(name, text, index);
+    const next = (await loadMatchIndex().catch(() => null)) ?? index;
+    if (!next) return;
+    setIndex(next);
+    await score(name, text, next);
   };
 
   const rerun = async () => {
