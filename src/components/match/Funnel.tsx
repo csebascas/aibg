@@ -15,7 +15,7 @@ export interface FunnelKey {
   status: string; rule?: string; reason: string;
 }
 
-const LINKED = new Set(["scored", "unreported", "unscorable", "k_failed"]);
+export const LINKED = new Set(["scored", "unreported", "unscorable", "k_failed"]);
 /** Kalshi's KPI markets start in 2024; earlier quarters can never match, so they stay out of the funnel. */
 export const FIRST_YEAR = 2024;
 

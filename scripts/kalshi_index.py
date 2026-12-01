@@ -3,7 +3,7 @@ Pass 1 of the match-key index: a deterministic parser (no AI, no network) over t
 
     python scripts/kalshi_index.py build  [--crosswalk PATH] [--force]
     python scripts/kalshi_index.py update [--crosswalk PATH]
-    python scripts/kalshi_index.py approve EVENT_TICKER --by NAME [--note TEXT] [--key "TICKER|Metric|2026|Q3"]
+    python scripts/kalshi_index.py approve EVENT_TICKER --by NAME [--note TEXT] [--key "TICKER|Metric|2026|Q3"]   (also public/match_approvals.json)
     python scripts/kalshi_index.py reject  EVENT_TICKER --by NAME [--note TEXT]
     python scripts/kalshi_index.py crosswalk-add --ticker T --phrase "kalshi phrase" --metric "M Science metric" [--crosswalk PATH]
     python scripts/kalshi_index.py status
@@ -30,9 +30,11 @@ Public data only: rules text, titles, strikes, timestamps. Run from the repo roo
 import argparse
 import calendar
 import csv
+import hashlib
 import json
 import re
 import sys
+import unicodedata
 from datetime import datetime, timezone
 from pathlib import Path
 
@@ -42,6 +44,9 @@ import contract_store as cs  # noqa: E402
 ROOT = cs.ROOT
 STORE = cs.PUBLIC / "kalshi"
 OUT = cs.PUBLIC / "match_index.json"
+# Team-wide approvals, committed to git and applied by every copy of the site (src/lib/approvals.ts). Metric names are
+# stored only as fingerprints; approve/reject write here as well as to the local index.
+APPROVALS = ROOT / "public" / "match_approvals.json"
 DEFAULT_CROSSWALK = Path.home() / "client-data" / "metric_crosswalk.csv"
 INDEX_VERSION = "1"
 KEY_RE = re.compile(r"^[A-Z][A-Z0-9.\-]*\|[^|]+\|\d{4}\|Q[0-4]$")  # Q0 = full fiscal year
@@ -74,7 +79,7 @@ RULE_RE = re.compile(
 #   "If Coinbase has more than 468 billion total volume in 2024 Q1"
 #   "If Netflix adds 2 million subscribers or more in 2024 Q1"
 LEGACY_RULE_RE = re.compile(
-    r"\b(?:has|have)\s+(?:added\s+)?(?P<dir>more than|at least|less than|at most)\s+"
+    r"\b(?:has|have)\s+(?P<added>added\s+)?(?P<dir>more than|at least|less than|at most)\s+"
     r"(?P<num>\$?-?[\d][\d.,]*)\s*(?P<unit>%|million|billion|thousand|trillion|[kmbt]\b)?\s+"
     r"(?P<phrase>.+?)\s+in\s+(?:(?P<year>\d{4})\s+(?P<q>Q[1-4])|(?P<q3>Q[1-4])\s+(?P<year3>\d{4}))\b"
     r"|\badds\s+(?P<num2>\$?-?[\d][\d.,]*)\s*(?P<unit2>%|million|billion|thousand|trillion|[kmbt]\b)?\s+"
@@ -105,9 +110,14 @@ def parse_rules(text: str) -> dict | None:
         return None
     # "more than X" and "X or more" are both ladders of "above" strikes (at-least vs greater-than is a tie-only difference).
     direction = (m["dir"] or "").lower()
+    phrase = re.sub(r"\s+", " ", m["phrase"] or m["phrase2"]).strip()
+    # "adds X subscribers" / "has added X subscribers" is a net change in the quarter, not the level at its end:
+    # keep the verb, or the ladder reads like a subscriber count and never pairs with a net-adds metric.
+    if m["added"] or m["phrase2"]:
+        phrase += " added"
     return {
         "direction": "above" if direction in ("more than", "at least", "") else "below",
-        "phrase": re.sub(r"\s+", " ", m["phrase"] or m["phrase2"]).strip(),
+        "phrase": phrase,
         "quarter": int((m["q"] or m["q2"] or m["q3"])[1]),
         "year": int(m["year"] or m["year2"] or m["year3"]),
     }
@@ -387,9 +397,10 @@ def review(a, status):
             print("warning: fiscal-vs-calendar basis is unclear for this event; you are vouching for it")
     r.update(labelStatus=status, reviewedBy=a.by, reviewedAt=datetime.now(timezone.utc).strftime("%Y-%m-%dT%H:%M:%SZ"))
     if a.note:
-        r["definitionNote"] = a.note
+        r["definitionNote"] = a.note  # local only: a note can name the metric, so it never goes into the shared file
     cs.write_json(OUT, idx)
-    print(f"{a.event}: {status} by {a.by}")
+    share_decision(r, r["reviewedAt"])
+    print(f"{a.event}: {status} by {a.by} (shared with the team in {APPROVALS.name})")
 
 
 def check_outside_repo(path: Path) -> Path:
@@ -432,6 +443,24 @@ def cmd_crosswalk_add(a):
             w.writerow(["ticker", "kalshi_metric_phrase", "mscience_metric"])
         w.writerow([t, ph, ms])
     print("crosswalk row added")
+
+
+def metric_fingerprint(metric: str) -> str:
+    """SHA-256 of the metric as keys.ts normalises it (spaces collapsed, NFC, lower case); mirrors metricFingerprint."""
+    return hashlib.sha256(unicodedata.normalize("NFC", re.sub(r"\s+", " ", metric).strip()).lower().encode()).hexdigest()
+
+
+def share_decision(r: dict, at: str) -> None:
+    """Upsert this event's decision into the shared approvals file (one entry per Kalshi event, newest wins)."""
+    data = json.loads(APPROVALS.read_text()) if APPROVALS.exists() else {"version": 1, "approvals": []}
+    entry = {"eventTicker": r["eventTicker"], "status": r["labelStatus"]}
+    if r["labelStatus"] == "APPROVED":
+        t, metric, fy, q = r["matchKey"].split("|")
+        entry.update(ticker=t, fiscalYear=int(fy), fiscalQuarter=int(q[1]), metricSha256=metric_fingerprint(metric),
+                     kalshiFiscalLabel=r.get("kalshiFiscalLabel"))
+    entry.update(by=r.get("reviewedBy"), at=at)
+    data["approvals"] = sorted([x for x in data["approvals"] if x["eventTicker"] != r["eventTicker"]] + [entry], key=lambda x: x["eventTicker"])
+    APPROVALS.write_text(json.dumps(data, indent=1) + "\n")
 
 
 def cmd_status(a):

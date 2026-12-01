@@ -3,12 +3,20 @@
 // (geography, growth vs level, adjusted, net...) can never be waved through as "close enough".
 
 /** Words that add no meaning to a metric name. */
-const FILLER = new Set(["the", "of", "and", "in", "a", "an", "for", "to", "by", "total", "consolidated", "company", "overall", "reported", "number"]);
+const FILLER = new Set(["the", "of", "and", "in", "a", "an", "for", "to", "by", "total", "consolidated", "company", "overall", "reported", "number",
+  // whole-company scope, same as "total": a segment on the other side still conflicts through its own word (us, international...)
+  "global", "globally", "worldwide",
+  // "X with ACV over $100k" = "X contributing >$100K ACV": the threshold figure carries the meaning ("under"/"below" are kept)
+  "with", "contributing", "over", "above", "exceeding", "greater", "more", "than",
+  // "digital-only" = "digital"
+  "only"]);
 /** If exactly one side has one of these, the two metrics are probably different numbers (US vs global, level vs growth). */
 const CHANGES_MEANING = new Set([
-  "domestic", "us", "international", "global", "worldwide", "americas", "america", "north", "europe", "asia", "canada", "china", "emea", "apac",
+  "domestic", "us", "international", "restofworld", "americas", "america", "north", "europe", "asia", "canada", "china", "emea", "apac",
   "growth", "rate", "margin", "percent", "pct", "share", "mix", "per", "excl", "excluding", "ex", "exfuel", "exfx", "constantfx", "adjusted", "organic", "net", "gross", "digital",
   "online", "ecommerce", "store", "instore", "wholesale", "retail", "franchise", "owned", "standalone", "segment", "northamerica",
+  // customer segments (consumer vs institutional volume, consumer vs business net adds)
+  "consumer", "institutional", "enterprise", "commercial", "business",
   // flow vs level (members added vs total members) and money vs count (passenger revenue vs passengers)
   "new", "add", "revenue", "sale", "booking",
 ]);
@@ -37,12 +45,36 @@ const PHRASES: [RegExp, string][] = [
   [/\b(?:ex|excl|excluding|without|w\/o)[.\s-]*(fuel|fx|currency|acquisitions?|m&a)\b/g, " ex$1 "],
   [/\bconstant[- ](?:currency|dollars?)\b|\bcc\b/g, " constantfx "],
   [/\bunit sales\b|\bunits sold\b|\bunit volumes?\b/g, " volume "],
+  [/\brest of (?:the )?world\b/g, " restofworld "],
+  [/\be-commerce\b/g, " ecommerce "], // else "ecommerce" in CHANGES_MEANING never matches
+  // A level is the default: "period-ending / end of period subscribers" are just "subscribers".
+  [/\b(?:period|quarter|year)[- ]?end(?:ing)?\b|\bend(?:ing)? of (?:the )?(?:period|quarter|year)\b|\b(?:ending|eop)\b/g, " "],
+  // Monthly/daily user counts are averages by definition: "average monthly unique payers" = "monthly unique payers" (MUPs).
+  [/\b(?:average|avg\.?)\s+(?=(?:monthly|daily|weekly)\b)/g, " "],
+  // For an exchange or broker, "volume" is trading volume.
+  [/\btrading volumes?\b/g, " volume "],
 ];
+
+const GEO = new Set(["us", "domestic", "international", "canada", "china", "europe", "emea", "apac", "asia", "americas", "northamerica"]);
+/**
+ * Parenthetical hints, after PHRASES: a unit/scale hint "(000s)" is dropped; a known acronym "(MUPs)" replaces the
+ * spelled-out words before it when their initials match (the acronym is the reliable part); a geography glossing the
+ * geography just before it ("Domestic (US)") is dropped. Anything else ("(ex-fuel)", "(y/y)") is kept as words.
+ */
+function parentheticals(t: string): string {
+  t = t.replace(/\(\s*(?:\$|usd|#)?\s*(?:'?000s?|thousands?|mm|mn|m|millions?|bn|b|billions?|k|units?)?\s*\)/g, " ");
+  t = t.replace(/((?:[a-z][a-z0-9-]*\s+)+)\(\s*([a-z]+)\s*\)/g, (m, before: string, acr: string) => {
+    const exp = ABBREV[acr]; if (!exp) return m;
+    const words = before.trim().split(/\s+/), n = exp.split(" ").length, tail = words.slice(-n);
+    return n > 1 && tail.length === n && tail.map((w) => w[0]).join("") === acr.slice(0, n) ? ` ${[...words.slice(0, -n), exp].join(" ")} ` : m;
+  });
+  return t.replace(/\b([a-z]+)\s*\(\s*([a-z]+)\s*\)/g, (m, a: string, b: string) => (GEO.has(a) && GEO.has(b) ? ` ${a} ` : m));
+}
 /** Single words that mean the same thing here. */
 const SAME: Record<string, string> = {
   comparable: "comp", comps: "comp", identical: "comp", sss: "comp",
   change: "growth", increase: "growth", yoy: "growth", grew: "growth",
-  membership: "member", memberships: "member", adds: "add", addition: "add", additions: "add",
+  membership: "member", memberships: "member", adds: "add", added: "add", addition: "add", additions: "add",
   customer: "customer", clients: "customer", client: "customer",
   tran: "transaction", trans: "transaction", traffic: "transaction", tickets: "ticket", volumes: "volume",
   employees: "employee", headcount: "employee", staff: "employee",
@@ -52,11 +84,20 @@ const SAME: Record<string, string> = {
 export function metricTokens(s: string): Set<string> {
   let t = ` ${s.normalize("NFC").toLowerCase().replace(/&/g, " & ")} `;
   for (const [re, to] of PHRASES) t = t.replace(re, to);
+  t = parentheticals(t);
   const words = t.replace(/&/g, " and ").replace(/[^a-z0-9]+/g, " ").split(" ").filter(Boolean)
     .flatMap((w) => (ABBREV[w] ?? w).split(" "));
   const out = new Set(words.map(stem).map((w) => SAME[w] ?? w).filter((w) => !FILLER.has(w)));
   // "Comp" is always a % change; "sales / store / restaurant / brand" only say which comp ("comp transactions" keeps its word).
-  if (out.has("comp")) { out.add("growth"); for (const w of ["sale", "revenue", "store", "restaurant", "brand", "location"]) out.delete(w); }
+  // "retail / segment" only say where comps are measured ("total retail segment comparable sales" = "total comps").
+  if (out.has("comp")) { out.add("growth"); for (const w of ["sale", "revenue", "store", "restaurant", "brand", "location", "retail", "segment"]) out.delete(w); }
+  // Transaction and ticket changes are only quoted on a comparable basis: "comp transactions growth" = "transactions growth".
+  if (out.has("comp") && (out.has("transaction") || out.has("ticket"))) out.delete("comp");
+  // Adds are net unless called gross or new; a net add counts subscribers and is paid by definition, so those words say nothing.
+  if (out.has("add")) {
+    if (!out.has("gross") && !out.has("new")) out.add("net");
+    for (const w of ["subscriber", "subscription", "paid"]) out.delete(w);
+  }
   return out;
 }
 

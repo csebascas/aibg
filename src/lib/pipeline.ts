@@ -3,6 +3,7 @@
 // One AuditLog for the run; the manifest holds a hash of the CSV, never its contents.
 import { AuditLog, buildManifest, sha256Hex, type RunManifest, type Thresholds, DEFAULT_THRESHOLDS } from "./audit";
 import { ingestMScienceCsv, type IngestResult, type MsRow, type Tier } from "./ingest";
+import { applyApprovals } from "./approvals";
 import type { IndexRow, MatchIndex } from "./matchIndex";
 import { selectContracts, type Selection } from "./select";
 import { loadTicks as defaultLoadTicks, type LadderTicks } from "./prices";
@@ -18,6 +19,8 @@ export interface PipelineRow {
   reviewEvents?: IndexRow[];
 }
 export interface PipelineResult {
+  /** The index this run matched against: the local one with the team's shared approvals applied. */
+  index: MatchIndex;
   audit: AuditLog; manifest: RunManifest; ingest: IngestResult; selection: Selection;
   /** One per CSV data line, input order; every row accounted for. */
   rows: PipelineRow[];
@@ -39,6 +42,7 @@ export async function runPipeline(csvText: string, index: MatchIndex, opts: Pipe
   const manifest = buildManifest({ csvHash: await sha256Hex(csvText), indexVersion: opts.indexVersion ?? index.version, runId: audit.runId, thresholds: th });
 
   const ingest = ingestMScienceCsv(csvText, audit);
+  index = await applyApprovals(index, index.approvals ?? [], ingest.clean);
   const selection = selectContracts(ingest.clean, index, audit, th);
 
   // Prices -> K, one matched row at a time (a failed load must not sink the batch).
@@ -132,5 +136,5 @@ export async function runPipeline(csvText: string, index: MatchIndex, opts: Pipe
     pendingReview: selection.pendingReview.length, blocked: selection.blocked.length, rejected: ingest.rejected.length,
     dropped: ingest.dropped.length, scored, matchRate: ingest.clean.length ? selection.matched.length / ingest.clean.length : 0,
   };
-  return { audit, manifest, ingest, selection, rows, ks, inputs, tests, leadTime, counts };
+  return { index, audit, manifest, ingest, selection, rows, ks, inputs, tests, leadTime, counts };
 }

@@ -1,0 +1,170 @@
+{
+ "version": 1,
+ "approvals": [
+  {
+   "eventTicker": "CBVOLUME-Q1-24",
+   "status": "APPROVED",
+   "ticker": "COIN",
+   "fiscalYear": 2024,
+   "fiscalQuarter": 1,
+   "metricSha256": "de244ecefedd9f5d3376552f902e58e7eec4564092beb4d3cdb259e04df9ecf9",
+   "kalshiFiscalLabel": null,
+   "by": "Claude for Oscar",
+   "at": "2026-12-01T04:14:18Z"
+  },
+  {
+   "eventTicker": "KXABNB-26APRNEB",
+   "status": "APPROVED",
+   "ticker": "ABNB",
+   "fiscalYear": 2026,
+   "fiscalQuarter": 1,
+   "metricSha256": "0abe31d31031f502aad30da418b81fb066c420a9852aade883bac7d2853e7571",
+   "kalshiFiscalLabel": null,
+   "by": "Claude for Oscar",
+   "at": "2026-12-01T04:14:19Z"
+  },
+  {
+   "eventTicker": "KXCVNA-26APRSALES",
+   "status": "APPROVED",
+   "ticker": "CVNA",
+   "fiscalYear": 2026,
+   "fiscalQuarter": 1,
+   "metricSha256": "f49a6d626a3e015156f17dceb73566405dbbb506ccff55c777b2e94ef5c669a5",
+   "kalshiFiscalLabel": null,
+   "by": "Claude for Oscar",
+   "at": "2026-12-01T04:14:18Z"
+  },
+  {
+   "eventTicker": "KXDPZ-26JULSSSG",
+   "status": "APPROVED",
+   "ticker": "DPZ",
+   "fiscalYear": 2026,
+   "fiscalQuarter": 2,
+   "metricSha256": "5676520cefcc677a6d0272788ddc86572c3f184a6afbada96c4be3b0e5fcbdcc",
+   "kalshiFiscalLabel": null,
+   "by": "Claude for Oscar",
+   "at": "2026-12-01T04:14:19Z"
+  },
+  {
+   "eventTicker": "KXHOOD-26JULFUNDED",
+   "status": "APPROVED",
+   "ticker": "HOOD",
+   "fiscalYear": 2026,
+   "fiscalQuarter": 2,
+   "metricSha256": "74d1bbde07b5986faee22876e3e03eb7ba1865de7b7b0bd948c92858fec470c3",
+   "kalshiFiscalLabel": null,
+   "by": "Claude for Oscar",
+   "at": "2026-12-01T04:14:18Z"
+  },
+  {
+   "eventTicker": "KXKR-26SEPIDSALES",
+   "status": "APPROVED",
+   "ticker": "KR",
+   "fiscalYear": 2026,
+   "fiscalQuarter": 2,
+   "metricSha256": "7029dcb044e58303be5e5c9645ad9a83d128474878fde6e3ad2bcb1875de87f0",
+   "kalshiFiscalLabel": null,
+   "by": "Claude for Oscar",
+   "at": "2026-12-01T04:14:19Z"
+  },
+  {
+   "eventTicker": "KXMTN-26JUNSKIER",
+   "status": "APPROVED",
+   "ticker": "MTN",
+   "fiscalYear": 2026,
+   "fiscalQuarter": 3,
+   "metricSha256": "05fbe702df2ad904032e5040ed61b9165f8fa3f23e6a0e1b855df7a38ffc31da",
+   "kalshiFiscalLabel": null,
+   "by": "Claude for Oscar",
+   "at": "2026-12-01T04:14:19Z"
+  },
+  {
+   "eventTicker": "KXSPOT-26OCTPREMSUBS",
+   "status": "APPROVED",
+   "ticker": "SPOT",
+   "fiscalYear": 2026,
+   "fiscalQuarter": 3,
+   "metricSha256": "553539b76a38763e068b4d7d7300f5766e97c4e0be61045780769641b9710e4b",
+   "kalshiFiscalLabel": null,
+   "by": "Claude for Oscar",
+   "at": "2026-12-01T04:14:18Z"
+  },
+  {
+   "eventTicker": "KXTGT-26AUGTXCHG",
+   "status": "APPROVED",
+   "ticker": "TGT",
+   "fiscalYear": 2026,
+   "fiscalQuarter": 2,
+   "metricSha256": "d6df0f1ad798f6c476df9032303fd83f86738cdabf9acd21bc2dbd942f3251f3",
+   "kalshiFiscalLabel": null,
+   "by": "Claude for Oscar",
+   "at": "2026-12-01T04:14:19Z"
+  },
+  {
+   "eventTicker": "KXTGT-26MAYTRAN",
+   "status": "APPROVED",
+   "ticker": "TGT",
+   "fiscalYear": 2026,
+   "fiscalQuarter": 1,
+   "metricSha256": "d6df0f1ad798f6c476df9032303fd83f86738cdabf9acd21bc2dbd942f3251f3",
+   "kalshiFiscalLabel": null,
+   "by": "Claude for Oscar",
+   "at": "2026-12-01T04:14:19Z"
+  },
+  {
+   "eventTicker": "KXTSLA-26OCTDELIV",
+   "status": "APPROVED",
+   "ticker": "TSLA",
+   "fiscalYear": 2026,
+   "fiscalQuarter": 3,
+   "metricSha256": "b8ce2e933d962b6c5ea72c5af8d87dadb74b4ef73793f776ce8b173b1f53b63a",
+   "kalshiFiscalLabel": null,
+   "by": "Claude for Oscar",
+   "at": "2026-12-01T04:14:19Z"
+  },
+  {
+   "eventTicker": "KXULTA-26JUNTXGRW",
+   "status": "APPROVED",
+   "ticker": "ULTA",
+   "fiscalYear": 2026,
+   "fiscalQuarter": 1,
+   "metricSha256": "ae29e9a23a0fa7c7f41b8a909efc074b12d946119497a2a7c41200328dc78d07",
+   "kalshiFiscalLabel": null,
+   "by": "Claude for Oscar",
+   "at": "2026-12-01T04:14:19Z"
+  },
+  {
+   "eventTicker": "NETFLIXSUBS-24-Q1",
+   "status": "APPROVED",
+   "ticker": "NFLX",
+   "fiscalYear": 2024,
+   "fiscalQuarter": 1,
+   "metricSha256": "a516d14ccf1b2f64213ecabecb485eef955229604c651cf04bc40682c34ca0a8",
+   "kalshiFiscalLabel": null,
+   "by": "Claude for Oscar",
+   "at": "2026-12-01T04:14:18Z"
+  },
+  {
+   "eventTicker": "NYTSUBS-24-Q1",
+   "status": "APPROVED",
+   "ticker": "NYT",
+   "fiscalYear": 2024,
+   "fiscalQuarter": 1,
+   "metricSha256": "5015a95690dd1562561cc69b68d3d3871a15fa25b76ffce768c4d95404cc9272",
+   "kalshiFiscalLabel": null,
+   "by": "Claude for Oscar",
+   "at": "2026-12-01T04:14:18Z"
+  },
+  {
+   "eventTicker": "SPOTIFYSUBS-24-Q1",
+   "status": "APPROVED",
+   "ticker": "SPOT",
+   "fiscalYear": 2024,
+   "fiscalQuarter": 1,
+   "metricSha256": "553539b76a38763e068b4d7d7300f5766e97c4e0be61045780769641b9710e4b",
+   "kalshiFiscalLabel": null,
+   "by": "Claude for Oscar",
+   "at": "2026-12-01T04:14:18Z"
+  }
+ ]
+}

@@ -1,17 +1,19 @@
-import { useRef } from "react";
+import { type ReactNode, useRef } from "react";
 import type { MatchIndex } from "../../lib/matchIndex";
 import { CodeLine } from "./shared";
 
 // The file is read with FileReader in this tab and handed to runPipeline. It is never fetched, posted or stored.
 
-export function Upload({ index, indexState, busy, fileName, onFile, onRerun }: {
+export function Upload({ index, indexState, busy, fileName, onFile, onRerun, corner }: {
   index: MatchIndex | null; indexState: "loading" | "missing" | "error" | "ready"; busy: boolean; fileName: string | null;
   onFile: (name: string, text: string) => void; onRerun: () => void;
+  /** Shown in the card's top-right corner (the sorting indicator once a file has run). */
+  corner?: ReactNode;
 }) {
   const ref = useRef<HTMLInputElement>(null);
   return (
     <section className="mt-intake" id="mt-upload">
-      <div><h3>Start with an M Science export</h3><p>Choose a local CSV or TSV to compare M Science forecasts with Kalshi prices. For accuracy, the study uses the supplied time or 23:59 New York time on the preceding day for date-only records. Backtesting requires a study-format file with verified publication times.</p></div>
+      <div className="mt-intake-head"><div><h3>Start with an M Science export</h3><p>Choose a local CSV or TSV to compare M Science forecasts with Kalshi prices. For accuracy, the study uses the supplied time or 23:59 New York time on the preceding day for date-only records. Backtesting requires a study-format file with verified publication times.</p></div>{corner}</div>
       {indexState === "missing" && (
         <div className="mt-warn" style={{ marginBottom: 10 }}>
           <b>No contract list yet.</b> Build it once from the repo root, then reload this page:

@@ -94,6 +94,8 @@ Answers: *at the moment MScience published an estimate, how far was it from cons
 
 Accuracy divides every miss by the **error base** in `src/lib/errorBase.ts` (MASE default, Steps = Kalshi ladder strike spacing, % of reported = the original). The pipeline attaches `step` and `maseScale` to each input; every Results, Contracts and Report surface takes the selected base, except the timing check's "within 0.05% of actual" flag and the Matching tab's settlement check, which stay on % of reported. A dismissible notice at the top of Match & Test announces the test.
 
+**Approvals are shared through `public/match_approvals.json`** (committed; ticker, period and a SHA-256 fingerprint of the metric name, never the name or notes). `kalshi_index.py approve|reject` and the Matching tab's buttons write it; commit it after approving so every teammate (and a hosted build) gets the links. The card at the top of Match & Test shows a pie of where every uploaded forecast went (included / needs review / removed / no Kalshi market).
+
 Use synthetic inputs for tests and screenshots. Run `npm run check:research` for the study pipeline and PDF, and `npm run check:distribution` to verify the Vite packaging rules. The local working index can contain reviewer names, review times, and notes. The production build carries allowed match labels and statuses and a two-count baseline. Keep the working index and row-level diagnostics private.
 
 ## Layout

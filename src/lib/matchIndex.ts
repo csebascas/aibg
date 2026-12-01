@@ -2,6 +2,7 @@
 // The loopback dev server reads the full local review index. Distribution builds copy a sanitized
 // version with the metric labels and review status but without reviewer identities, timestamps or free-text notes.
 
+import { loadApprovals, type SharedApproval } from "./approvals";
 import { normalizeKey } from "./keys";
 
 export interface IndexRow {
@@ -39,7 +40,7 @@ export function strikeScaleOf(rulesText: string, strikes: number[]): number {
 /** A strike market's strike in base units: its own meta strike times the event's scale, else the index strike. */
 export const strikeFor = (ev: IndexRow, metaStrike: number | null | undefined, i: number): number | undefined =>
   metaStrike === null || metaStrike === undefined ? ev.strikes[i] : metaStrike * (ev.strikeScale ?? 1);
-export interface MatchIndex { version: string; builtAt: string; rows: IndexRow[] }
+export interface MatchIndex { version: string; builtAt: string; rows: IndexRow[]; /** Team approvals (public/match_approvals.json), applied per file by the pipeline. */ approvals?: SharedApproval[] }
 
 export const LABEL_STATUSES = ["UNLABELED", "PROPOSED", "APPROVED", "REJECTED"] as const;
 
@@ -102,8 +103,8 @@ export function parseMatchIndex(json: unknown): MatchIndex {
 
 /** Local asset next to the contract store; null when `kalshi_index.py build` has not been run. */
 export async function loadMatchIndex(url = "/data/contracts/match_index.json"): Promise<MatchIndex | null> {
-  const r = await fetch(url).catch(() => null);
-  return r && r.ok ? parseMatchIndex(await r.json()) : null;
+  const [r, approvals] = await Promise.all([fetch(url).catch(() => null), loadApprovals()]);
+  return r && r.ok ? { ...parseMatchIndex(await r.json()), approvals } : null;
 }
 
 /** Index rows grouped by NORMALIZED match key (exact join key). Unlabelled rows (matchKey null) are not in the map. */

@@ -27,6 +27,7 @@ try {
   write("index.html", '<script type="module" src="/app.js"></script>');
   write("app.js", 'document.title = "Distribution check";');
   write(`public/${indexFile}`, { version: "1", builtAt: "2026-01-01", rows: syntheticRows, extra: "PRIVATE INDEX" });
+  write("public/match_approvals.json", { version: 1, approvals: [{ eventTicker: "SYNTHETIC-Q1", status: "APPROVED", ticker: "SYNTH", fiscalYear: 2026, fiscalQuarter: 1, metricSha256: "a".repeat(64), by: "PRIVATE REVIEWER", at: "PRIVATE TIME" }] });
   write(`public/${baselineFile}`, { approvedMappings: 1, expectedContractQuarters: 2, rows: [{ note: "PRIVATE BASELINE" }] });
   const marketInputs = [
     "contracts/kalshi/SYNTHETIC-Q1-100/meta.json", "contracts/kalshi/SYNTHETIC-Q1-100/prices.parquet",
@@ -53,6 +54,9 @@ try {
   assert.deepEqual(packaged.rows[0].r2Paths, syntheticRows[0].r2Paths);
   assert.doesNotMatch(JSON.stringify(packaged), /PRIVATE/);
   assert.deepEqual(JSON.parse(fs.readFileSync(output(baselineFile), "utf8")), { approvedMappings: 1, expectedContractQuarters: 2 });
+  const approvalsOut = fs.readFileSync(output("match_approvals.json"), "utf8");
+  assert.equal(JSON.parse(approvalsOut).approvals[0].metricSha256, "a".repeat(64));
+  assert.doesNotMatch(approvalsOut, /PRIVATE/);
   for (const file of marketInputs) assert.ok(fs.existsSync(output(`data/${file}`)), file);
   for (const file of [...excluded, "data/private-existing.json"]) assert.ok(!fs.existsSync(output(file)), file);
   const source = JSON.parse(fs.readFileSync(path.join(root, "public", indexFile), "utf8"));

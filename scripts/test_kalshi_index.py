@@ -46,9 +46,9 @@ check("rules: negative strike", p == {"direction": "above", "phrase": "comparabl
 p = ki.parse_rules("If Coinbase has more than 468 billion total volume in 2024 Q1, then the market resolves to Yes.")
 check("rules: legacy 'has more than', year before quarter", p == {"direction": "above", "phrase": "total volume", "quarter": 1, "year": 2024})
 p = ki.parse_rules("If the New York Times has added more than 300000 net digital subscribers in 2024 Q4, then the market resolves to Yes.")
-check("rules: legacy 'has added more than'", p and p["phrase"] == "net digital subscribers" and p["quarter"] == 4)
+check("rules: legacy 'has added more than' keeps the verb", p and p["phrase"] == "net digital subscribers added" and p["quarter"] == 4)
 p = ki.parse_rules("If Netflix adds 2 million subscribers or more in 2024 Q1, then the market resolves to Yes.")
-check("rules: legacy 'adds X or more'", p == {"direction": "above", "phrase": "subscribers", "quarter": 1, "year": 2024})
+check("rules: legacy 'adds X or more' keeps the verb", p == {"direction": "above", "phrase": "subscribers added", "quarter": 1, "year": 2024})
 p = ki.parse_rules("If Tesla has at least 270000 total deliveries in Q1 2025, then the market resolves to Yes.")
 check("rules: legacy 'has at least', quarter before year", p == {"direction": "above", "phrase": "total deliveries", "quarter": 1, "year": 2025})
 check("rules: garbage -> None", ki.parse_rules("Will it rain?") is None)
@@ -64,6 +64,7 @@ with tempfile.TemporaryDirectory() as t:
     tmp = Path(t)
     ki.STORE = tmp / "kalshi"
     ki.OUT = tmp / "match_index.json"
+    ki.APPROVALS = tmp / "match_approvals.json"
     market(tmp, "KXCOST-26MAYCARDS", "COST", "Costco total cardholders in Q3 (in Q3 2026)", 152000000,
            rule("Costco Wholesale Corporation", "above", "152 million", "total cardholders", "Q3 2026"))
     market(tmp, "KXCOST-26DECCARDS", "COST", "Costco total cardholders in Q1 (in Q1 2027)", 150600000,
@@ -106,6 +107,11 @@ with tempfile.TemporaryDirectory() as t:
     # review flow + update never overwrites APPROVED
     ki.review(SimpleNamespace(event="KXCOST-26MAYCARDS", by="tester", note="same definition", key=None), "APPROVED")
     ki.review(SimpleNamespace(event="KXRIVN-26OCTDELIV", by="tester", note=None, key=None), "REJECTED")
+    shared = {a["eventTicker"]: a for a in json.loads(ki.APPROVALS.read_text())["approvals"]}
+    check("approve is shared with the metric as a fingerprint only",
+          shared["KXCOST-26MAYCARDS"]["metricSha256"] == ki.metric_fingerprint(" paid  MEMBERS ") and "Paid Members" not in ki.APPROVALS.read_text()
+          and "same definition" not in ki.APPROVALS.read_text() and (shared["KXCOST-26MAYCARDS"]["fiscalYear"], shared["KXCOST-26MAYCARDS"]["fiscalQuarter"]) == (2026, 3))
+    check("reject is shared", shared["KXRIVN-26OCTDELIV"]["status"] == "REJECTED")
     # crosswalk now changes; the approved row must stay as approved
     cwfile.write_text("ticker,kalshi_metric_phrase,mscience_metric\nCOST,total cardholders,Other Name\n")
     ki.cmd_update(SimpleNamespace(crosswalk=cwfile))

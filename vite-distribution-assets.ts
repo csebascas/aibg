@@ -27,6 +27,14 @@ export function distributionAssets(): Plugin {
     },
     writeBundle({ dir }) {
       if (!dir) throw new Error("Distribution assets require an output directory.");
+      // Team approvals (metric fingerprints, no names) ship without reviewer identities or times.
+      const approvals = path.join(fs.realpathSync(root), "public/match_approvals.json");
+      if (fs.lstatSync(approvals, { throwIfNoEntry: false })?.isFile() && fs.realpathSync(approvals) === approvals) {
+        const list = JSON.parse(fs.readFileSync(approvals, "utf8")).approvals;
+        if (!Array.isArray(list)) throw new Error("Invalid match_approvals.json.");
+        const keep = ["eventTicker", "status", "ticker", "fiscalYear", "fiscalQuarter", "metricSha256", "kalshiFiscalLabel"];
+        fs.writeFileSync(path.resolve(dir, "match_approvals.json"), JSON.stringify({ version: 1, approvals: list.map((a: Record<string, unknown>) => Object.fromEntries(keep.filter((k) => k in a).map((k) => [k, a[k]]))) }));
+      }
       const data = path.join(fs.realpathSync(root), "public/data");
       // Check parent directories too, so assets cannot be read through symlinks.
       const plainFile = (file: string) => !!fs.lstatSync(file, { throwIfNoEntry: false })?.isFile() && fs.realpathSync(file) === file;

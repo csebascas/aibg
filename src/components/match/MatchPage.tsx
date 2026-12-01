@@ -13,6 +13,7 @@ import { ContractQuarterDetail } from "./ContractQuarterDetail";
 import { ContractWorkbench } from "./ContractWorkbench";
 import { Report } from "./Report";
 import { Results, type KMethod, type Split } from "./Results";
+import { SortingPie } from "./SortingPie";
 import { Upload } from "./Upload";
 import "./match.css";
 
@@ -126,7 +127,7 @@ export function MatchPage() {
       <p><b>Testing a new error base called &ldquo;Steps&rdquo;:</b> misses measured in the size of the Kalshi ladder&rsquo;s interval (the median gap between neighbouring strikes) instead of as a % of the reported value. Results now default to <b>MASE</b> (miss &divide; the metric&rsquo;s typical change from a year earlier), with Steps as the check and the old % of reported kept for comparison. Switch with <b>Error base</b> above the Results, Contracts and Report tabs; <b>How it&rsquo;s calculated</b> explains all three.</p>
       <button type="button" className="mt-notice-close" aria-label="Dismiss this notice" onClick={() => setNoticeOpen(false)}>&times;</button>
     </div>}
-    <Upload index={index} indexState={indexState} busy={busy} fileName={fileName} onFile={onFile} onRerun={rerun} />
+    <Upload index={index} indexState={indexState} busy={busy} fileName={fileName} onFile={onFile} onRerun={rerun} corner={res ? <SortingPie res={res} /> : undefined} />
     {err && <div className="mt-warn"><b>The run stopped.</b> {err}</div>}
     <div className="tabs mt-tabs" role="tablist" aria-label="Sections" onKeyDown={(e) => {
       const i = TABS.findIndex((t) => t.id === tab);
@@ -161,7 +162,7 @@ export function MatchPage() {
     {tab === "matching" && (res && index ? <>
       <LinkReview rows={linkRows} excluded={excludedKeys} onToggle={toggleExcluded} onExclude={(keys) => setExcludedKeys((old) => new Set([...old, ...keys]))} name={reviewer} onChanged={rerun} />
       <Funnel keys={funnel} likely={likely} />
-      <Decisions res={res} index={index} name={reviewer} onName={setReviewer} onChanged={rerun} priority={sameQuarter} />
+      <Decisions res={res} index={res.index} name={reviewer} onName={setReviewer} onChanged={rerun} priority={sameQuarter} />
       <AutoLinked res={res} name={reviewer} onChanged={rerun} />
       <BlockedList keys={funnel} />
       {baseline && <p className="muted">Reference list from the PM review: {baseline.approvedMappings} of {baseline.expectedContractQuarters} contract-quarters have an approved Kalshi event.</p>}
