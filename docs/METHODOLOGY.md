@@ -37,7 +37,7 @@ A matching event and market data are still required.
 |---|---|---|
 | Missing required column, bad date, bad number, unknown unit, tier not T1/T2 | Named by line and column, never the cell value | **Rejected** |
 | M Science estimate missing | A finite estimate is required. Zero and negative forecasts are valid. | Rejected |
-| Match key | `TICKER|Metric|FiscalYear|Qn`, where **Q0 = the full fiscal year** (M Science `AF_QUARTER_NUM` 0; Kalshi yearly markets "in fiscal 2026"), built the same way on both sides. Ticker aliases applied (`FB→META`, `GOOG→GOOGL`, `SQ→XYZ`); metric compared by trimming, collapsing spaces and ignoring case. **No synonyms.** | n/a |
+| Match key | `TICKER\|Metric\|FiscalYear\|Qn`, where **Q0 = the full fiscal year** (M Science `AF_QUARTER_NUM` 0; Kalshi yearly markets "in fiscal 2026"), built the same way on both sides. Ticker aliases applied (`FB→META`, `GOOG→GOOGL`, `SQ→XYZ`); metric compared by trimming, collapsing spaces and ignoring case. **No synonyms.** | n/a |
 | Units | The unit column is parsed (`USD`, `%`, `COUNT (M)`, `COUNT (#)`, `Unit (000's)`, `Cents` = USD ÷ 100…). Different scales of one unit are converted to a base unit; **different currencies are never converted**. | Values rescaled |
 | Estimate time | Use study-format `estimate_ts` or the raw export’s `LAST_MODIFIED`. Times without an explicit offset use New York time. For a time-only raw field, use the date from `START_DATE` when available. A date-only value sets the market cutoff to **23:59 New York time on the previous day**. | Raw export clocks can be used for forecast comparison and are treated as unverified for trading. |
 | Duplicate snapshot | Same key **and** same estimate time: the later line is kept. Several estimates at *different* times for one contract are intentional: each is compared separately. | Older copy dropped (`duplicate_snapshot`) |
@@ -115,13 +115,27 @@ Older Kalshi series state strikes as "more than 236 million subscribers" but sto
 5. The two methods qualify independently. A ladder can provide a 50% crossing without a usable normal fit, or a fitted mean without crossing 50% inside the observed strikes. The selected method defines which estimates enter the accuracy sample. Sanity flags for the fitted mean are informational.
 6. Volume tag HIGH_VOL / LOW_VOL: split at the median cumulative ladder volume among batch estimates with at least one usable market estimate.
 
-## 6. Stage 5: Errors against the reported number (`src/lib/mkTests.ts`)
+## 6. Stage 5: Errors against the reported number (`src/lib/mkTests.ts`, `src/lib/errorBase.ts`)
 
-For each estimate time, with A = reported number:
+For each estimate time, with A = reported number and **B = the error base** (the number every miss is divided by):
 
-- Signed error of a forecast X = `(X − A) / |A|`. Its absolute value is the **miss**, as a share of the reported number.
-- **d (page: "M Science error − Kalshi error")** = `|M−A|/|A| − |K−A|/|A|`. **Negative = M Science closer; positive = Kalshi closer.**
-- Accuracy requires a nonzero reported value and a usable M Science and selected Kalshi estimate. A zero Kalshi estimate still qualifies for comparison with actual. The separate relative gap `(M − K)/K` is unavailable for that publication.
+- Signed error of a forecast X = `(X − A) / B`. Its absolute value is the **miss**, in the base's unit.
+- **d (page: "M Science error − Kalshi error")** = `|M−A|/B − |K−A|/B`. **Negative = M Science closer; positive = Kalshi closer.**
+- Accuracy requires a reported value, a usable M Science and selected Kalshi estimate, and a defined, positive B. A zero Kalshi estimate still qualifies. The separate relative gap `(M − K)/K` is unavailable when K = 0.
+
+### Error base B (selector above the Results, Contracts and Report tabs; testing since 2026-11-30)
+
+| Base | B = | Unit of a miss | Needs |
+|---|---|---|---|
+| **MASE** (default) | the metric's typical change from the same period a year earlier: mean of `\|A(y, q) − A(y − 1, q)\|` over the **8** most recent such changes strictly before this period (with gaps in the file these can reach further back), for the same ticker and metric in the M Science file. Quarterly and full-year (Q0) series are kept apart. | × typical yearly change | ≥ **4** such changes (about two years of earlier quarters for a quarterly row; five earlier full years for a full-year row) and a nonzero mean |
+| **Steps** | the gap between neighbouring strikes on the matched event's Kalshi ladder: sort the distinct strikes (base units, after the rules-text scale), take the gaps, use the **median** gap. Strikes 90, 100, 110 → Steps = 10. | Kalshi ladder steps (1.0 = one rung) | ≥ 2 distinct strikes |
+| **% of reported** (original) | `\|A\|` | % of the reported number; differences in percentage points | A ≠ 0 |
+
+- **Why.** With `|A|`, metrics near zero (comps, growth rates, margins) dominate the average. Across the 431 Kalshi KPI ladders in the store, one step is a median 1.8% of the value, but ranges from 0.07% (store counts) to 100–200% (comps ladders centred near zero), a ~3,000× spread. MASE is the scaled error recommended by Hyndman & Koehler (2006) for this problem; Steps is a market-defined ruler kept as a check.
+- **What it can and can't change.** B is the same for M Science, consensus and Kalshi within a contract-quarter (one event, one ladder, one MASE scale), so it never changes who was closer on any one quarter or the direction test (for % of reported this assumes the file gives one reported value per quarter, as it should), and on a common set of quarters it leaves win counts unchanged. It changes how much each quarter weighs in means, the t-test, the Wilcoxon ranks and the far-out shortcut. Each base can score a different set of quarters, so overall counts can still move. Quarters without a scale for the chosen base are counted on the Results headline and in the PDF ("could not be scored because …") and listed with the reason under detailed checks, never dropped silently.
+- **MASE uses every reported value among the file's accepted rows** (after ingest's rejections and earnings-date drops), including periods with no Kalshi event, and only periods before the scored one. Rows whose metric has fewer than four earlier same-period changes are excluded under MASE (the Results tab shows how many). A zero reported value is scorable under MASE and Steps.
+- **Consensus and Kalshi**, the timing windows, the headline, the Contracts tab, the PDF and the findings JSON all use the selected base. The **timing check** runs on the publications the selected base scores, but its "within 0.05% of actual" flag is always % of reported (a reported 0 is flagged only when M is also 0), because it is a red flag on timestamps, not an accuracy score. The **Matching** tab's settlement check also stays on % of reported and says so in its column headings. The findings JSON is `schemaVersion: 3` with an `errorBase` field; `make_findings_deck.py` reads older exports as % of reported.
+- **Does the error base change the answer?** (Results, detailed checks) runs all three bases twice: each on the quarters it can score, and all three on only the quarters every base can score (so differences there come from the ruler alone). Each row shows N, mean difference, 95% interval, p-value and win counts, plus the MASE coverage count.
 - **One observation per contract-quarter.** Calculate each forecaster's miss on the same publications, average the misses within the quarter, then give every quarter equal weight. For consensus, use only the publications with a contemporaneous consensus estimate, including for its matched Kalshi comparator.
 
 ## 7. Stage 6: Statistics (`src/lib/mkTests.ts`, `src/components/match/Results.tsx`)
@@ -129,7 +143,7 @@ For each estimate time, with A = reported number:
 - **Main test:** two-sided paired t-test on d across contract-quarters (H₀: average d = 0), with a 95% confidence interval. The all-quarter sample is primary. Alternative methods, subgroups, and exclusions are exploratory. Inference assumes independent contract-quarters, and p-values are unadjusted for multiple comparisons.
 - **Supporting.** The Wilcoxon signed-rank test evaluates paired differences by rank. The direction test evaluates whether M Science and the actual point to the same side of Kalshi (see section 7b).
 - **Win counts and median** ("Does one contract change the answer?" panel): how many contracts M Science was closer on vs Kalshi, median and mean difference.
-- **Exclusions:** manually exclude quarters or use the shortcut for quarters with an absolute miss difference above **30 percentage points** (`EXTREME_CUT` in `Results.tsx`). This cutoff was chosen after inspecting the data. Use the full included sample for the primary result and describe exclusions when reporting a sensitivity check.
+- **Exclusions:** manually exclude quarters or use the shortcut for quarters with an absolute miss difference above **30 percentage points** (% of reported), **10 steps** (Steps) or **3× the typical yearly change** (MASE) (`FAR_OUT` in `src/lib/errorBase.ts`). The 30-point cutoff was chosen after inspecting the data; the Steps and MASE cutoffs were set without looking at data. Use the full included sample for the primary result and describe exclusions when reporting a sensitivity check.
 - **Timing check panel:** lists scored estimates made within 3 days of the market close, or that equal the reported number to 0.05%. Informational.
 - Groups: All / T1 / T2 / High-volume only. The last group includes contract-quarters with at least half their paired publications strictly above the batch volume median.
 
@@ -141,7 +155,7 @@ Snapshots without a public report date, made fewer than 3 days before the report
 
 ## 7b. Headline numbers (`src/lib/breakouts.ts`, `src/components/match/Headline.tsx`)
 
-- **Right side of Kalshi:** per publication, compare the sign of M − K with A − K. Per quarter, compare the signs after averaging the signed gaps scaled by |A|. Ties with Kalshi on either side are omitted. The exact two-sided binomial test uses a 50% null hit rate for non-tied observations.
+- **Right side of Kalshi:** per publication, compare the sign of M − K with A − K. Per quarter, compare the signs after averaging the signed gaps scaled by the error base (one value per quarter, so the base cannot flip a sign). Ties with Kalshi on either side are omitted. The exact two-sided binomial test uses a 50% null hit rate for non-tied observations.
 - **By timing:** uses the same five windows and quarter-level comparisons as the detailed timing table.
 - **By volume:** divides contract-quarters into thirds ranked by average cumulative ladder volume at their paired publication times. Cut points depend on the file, and equal volumes can be split when grouping by rank.
 
@@ -183,7 +197,11 @@ Kalshi rule-text parser handles the current wording ("reports above X … in Q2 
 - **Coverage is the ceiling.** Kalshi KPI contracts exist only from about 2024 (mostly 2026–27). Older M Science history cannot match.
 - **`LAST_MODIFIED` meaning** (section 2) decides whether estimates the guard drops were really post-report.
 - **Thin ladders.** Two distinct priced strikes determine a fitted line when a fit exists. Sparse fresh prices can make either market estimate unreliable or leave it unavailable.
-- **Percent error near zero** blows up for growth/margin metrics. Consider percentage points for those.
+- **Percent error near zero** blows up for growth/margin metrics. Addressed by the MASE default and the Steps check (section 6); % of reported is kept for comparison.
+- **MASE needs history.** A quarterly metric needs about two years of earlier quarters in the file; a full-year row needs five earlier full years. If the export only covers recent periods, MASE scores few quarters; read the coverage line under "Does the error base change the answer?".
+- **MASE is the pre-chosen primary base; Steps and % of reported are sensitivity checks.** A very stable metric gets a tiny MASE scale and can still dominate the mean and the t-test; the Wilcoxon test and the common-quarter comparison help judge that.
+- **Scales are not strictly as-of the estimate.** MASE can use the previous quarter's change even when an early estimate was published before that quarter was reported, and Steps uses the event's final strike list. Both forecasters share the scale, so neither is favoured.
+- **Steps depends on Kalshi's ladder design.** Kalshi picks round spacings (5M vs 10M), so the ruler is coarse (roughly a factor of two), and Kalshi chose it. It is the same for both forecasters, so it cannot favour either within a quarter.
 - **Owner of newly discovered series** is inferred from the Kalshi series code (SEC's company list needs a contact email, so it is not used). A wrong owner cannot create a false match for a different real ticker, but check odd ones (e.g. a legacy code carrying another company's metric).
 - **Sub-segments vs totals** (e.g. a brand's payers vs the parent's total, consumer vs total volume) look similar by wording but are different numbers: do not approve them.
 - The number of usable periods depends on the input and the local contract snapshot. Treat small cohorts as exploratory.
@@ -226,3 +244,4 @@ Tick these off and write the answer next to them. Until the first one is answere
 | 2026-11-30 | Align dashboard and PDF accuracy on the selected Kalshi method, common paired quarter aggregation, continuous timing windows, and paired consensus coverage. Handle zero actuals as undefined percentage errors and retain zero Kalshi estimates in accuracy. | Keep results and contract detail consistent across the same sample and show exploratory comparisons clearly. |
 | 2026-11-30 | Start the backtest from all linked publications and require a reliable clock, a supported ladder, and pre-report timing when the report day is known. Select first and latest from eligible publications. | Make the dashboard and PDF use the same sample and avoid simulating execution at an inferred time or after public results may be known. |
 | 2026-11-30 | Exclude missing and stale strike prices before ladder smoothing and either Kalshi forecast method. | Use observed prices no more than 24 hours old for the accuracy comparison. |
+| 2026-11-30 | **Error base selector.** Misses are divided by B: **MASE** (default; mean \|same-period-last-year change\| over the latest 8 earlier periods, ≥4 required), **Steps** (median gap between neighbouring Kalshi strikes), or **% of reported** (\|A\|, the old rule). Far-out shortcut per base (30 pp / 10 steps / 3×). Zero actuals scorable under MASE and Steps. Side-by-side comparison and MASE coverage on Results; dismissible notice at the top of the page. | Oscar: % of reported lets near-zero metrics (comps) dominate. Measured: one ladder step is 0.07%–200% of the value across 431 KPI ladders. MASE is the textbook scaled error (Hyndman & Koehler 2006, already cited); Steps is the market's own ruler, kept as a check. |

@@ -1,4 +1,5 @@
 import { useState, type ReactNode } from "react";
+import { errorBaseInfo, errorBaseSentence, errorName, errTxt, NEEDS, signedErrTxt, type ErrorBase } from "../../lib/errorBase";
 import type { ReportSummary } from "../../lib/report";
 import { FUNNEL_COLORS, FUNNEL_HEIGHT, funnelSegment } from "../../lib/reportFunnel";
 import { REPORT_LIMITATIONS, REPORT_REFERENCES } from "../../lib/reportReferences";
@@ -9,7 +10,6 @@ const dollars = new Intl.NumberFormat("en-US", { style: "currency", currency: "U
 const count = (n: number) => number.format(n);
 const pct = (n: number | null) => n === null ? "—" : `${(n * 100).toFixed(1)}%`;
 const money = (n: number | null) => n === null ? "—" : dollars.format(n);
-const points = (n: number) => `${n > 0 ? "+" : ""}${(n * 100).toFixed(1)} pp`;
 const pValue = (n: number | null) => n === null ? "p-value unavailable" : n < 0.001 ? "p < 0.001" : `p = ${n.toFixed(3)}`;
 const minimum = `Results are withheld for groups with fewer than ${MIN_REPORT_QUARTERS} contributing contract-quarters.`;
 
@@ -99,7 +99,8 @@ function ReportSection({ id, title, children }: { id: string; title: string; chi
   </section>;
 }
 
-function ComparisonPlot({ accuracy }: { accuracy: ReportSummary["accuracy"] }) {
+function ComparisonPlot({ accuracy, base }: { accuracy: ReportSummary["accuracy"]; base: ErrorBase }) {
+  const err = (n: number | null) => n === null ? "—" : errTxt(n, base);
   const [view, setView] = useState<"overall" | "timing" | "volume">("overall");
   const showAccuracy = accuracy.quarters >= MIN_REPORT_QUARTERS;
   const groups = view === "overall" ? [
@@ -116,21 +117,22 @@ function ComparisonPlot({ accuracy }: { accuracy: ReportSummary["accuracy"] }) {
       </select>
     </div>}
     {!release ? <p className="report-note">{minimum}</p> : groups.some((g) => g.n > 0) ?
-      <ReportBars key={view} title="Absolute percentage error" format={(n) => pct(n)}
+      <ReportBars key={view} title={errorName(base)[0].toUpperCase() + errorName(base).slice(1)} format={(n) => err(n)}
         rows={groups.map((g) => ({ label: g.label, detail: `${count(g.n)} contract-quarters`, series: [
           { label: "M Science", value: g.mErr }, { label: "Kalshi", value: g.kErr, tone: "market" },
         ] }))}
         caption={view === "timing" ? "Mean error in each lead-time window. A contract-quarter can contribute to multiple windows." :
           view === "volume" ? "Mean error across thirds ranked by market trading volume through the forecast cutoff." :
-            "Absolute percentage errors from paired forecasts. Lower values indicate closer forecasts."} /> :
+            `${errorName(base)[0].toUpperCase() + errorName(base).slice(1)} from paired forecasts, in ${errorBaseInfo(base).unit}. Lower values indicate closer forecasts.`} /> :
       <p className="report-note">No contributing contract-quarters in this breakdown.</p>}
     <ReportTable label="Forecast accuracy data" columns={["Group", "Quarters", "M Science", "Kalshi"]}
-      rows={groups.map((g) => [g.label, count(g.n), release ? pct(g.mErr) : "—", release ? pct(g.kErr) : "—"])} />
+      rows={groups.map((g) => [g.label, count(g.n), release ? err(g.mErr) : "—", release ? err(g.kErr) : "—"])} />
   </>;
 }
 
-function PairedDifference({ accuracy: a }: { accuracy: ReportSummary["accuracy"] }) {
+function PairedDifference({ accuracy: a, base }: { accuracy: ReportSummary["accuracy"]; base: ErrorBase }) {
   if (a.meanDiff === null || a.ci === null) return null;
+  const points = (n: number) => signedErrTxt(n, base);
   const [low, high] = a.ci;
   const extent = (Math.max(Math.abs(low), Math.abs(high), Math.abs(a.meanDiff)) || 0.001) * 1.14;
   const x = (v: number) => 50 + 50 * v / extent;
@@ -206,8 +208,8 @@ export function ReportStudy({ summary: s }: { summary: ReportSummary }) {
       <dl className="report-metrics">
         <div><dt>Estimate records read</dt><dd>{count(c.rowsRead)}</dd></div>
         <div><dt>Scored contract-quarters</dt><dd>{count(a.quarters)}</dd></div>
-        <div><dt>Median error · M Science</dt><dd>{showAccuracy ? pct(a.mMedian) : "—"}</dd></div>
-        <div><dt>Median error · Kalshi</dt><dd>{showAccuracy ? pct(a.kMedian) : "—"}</dd></div>
+        <div><dt>Median error · M Science</dt><dd>{showAccuracy && a.mMedian !== null ? errTxt(a.mMedian, s.errorBase) : "—"}</dd></div>
+        <div><dt>Median error · Kalshi</dt><dd>{showAccuracy && a.kMedian !== null ? errTxt(a.kMedian, s.errorBase) : "—"}</dd></div>
       </dl>
       {showAccuracy ? <p>{count(a.estimates)} paired updates contributed to the comparison. M Science was closer in {count(a.mCloser)} quarters, Kalshi in {count(a.kCloser)}, with {count(a.ties)} ties.</p> :
         <p className="report-note">{minimum}</p>}
@@ -225,9 +227,10 @@ export function ReportStudy({ summary: s }: { summary: ReportSummary }) {
       {!!c.blocked.length && <ReportTable label="Blocked matches" columns={["Reason", "Quarters"]} rows={c.blocked.map(({ why, n }) => [why, count(n)])} />}
     </ReportSection>
     <ReportSection id="report-accuracy" title="Forecast accuracy">
-      <p>Each forecast's absolute miss is scaled by the magnitude of the reported value. Errors are averaged over paired updates within each contract-quarter, then quarters receive equal weight. <a href="#report-ref-4">[4]</a></p>
-      <ComparisonPlot accuracy={a} />
-      {showAccuracy && <PairedDifference accuracy={a} />}
+      <p><b>Error base: {errorBaseInfo(s.errorBase).label}.</b> {errorBaseSentence(s.errorBase)} Errors are averaged over paired updates within each contract-quarter, then quarters receive equal weight. Within a quarter both forecasters are divided by the same number, so the base never changes which was closer on that quarter.{s.errorBase !== "steps" && <> <a href="#report-ref-4">[4]</a></>}</p>
+      {a.noScale > 0 && <p className="report-note">{count(a.noScale)} further linked contract-quarters could not be scored because {errorBaseInfo(s.errorBase).label} needs {NEEDS[s.errorBase]}.</p>}
+      <ComparisonPlot accuracy={a} base={s.errorBase} />
+      {showAccuracy && <PairedDifference accuracy={a} base={s.errorBase} />}
       {showAccuracy && a.side.n >= MIN_REPORT_QUARTERS && <p>M Science pointed to the correct side of Kalshi in {count(a.side.hits)} of {count(a.side.n)} non-tied quarters ({pct(a.side.hits / a.side.n)}). Exact two-sided binomial test against 50%, {pValue(a.side.p)}.</p>}
     </ReportSection>
     <ReportSection id="report-simulation" title="Historical trading simulation">
@@ -237,7 +240,7 @@ export function ReportStudy({ summary: s }: { summary: ReportSummary }) {
       <dl className="report-methods">
         <div><dt>Linking and timing</dt><dd>Match by company, metric definition, strike units, and fiscal period. For trusted period ends, the indexed report or fallback settlement date must follow by {rules.fiscalWindowDays[0]}–{rules.fiscalWindowDays[1]} days. Exact verified cutoffs must be more than {rules.nearCloseHours} hours before market close when known.</dd></div>
         <div><dt>Kalshi forecast</dt><dd>Use the last available quote midpoint within a {rules.spreadCapCents}¢ spread, or fall back to the last trade. Use prices no more than {rules.staleHours} hours old. Smooth strike prices so exceedance probability falls as the strike rises, then apply the {s.methodLabel.toLowerCase()} method.</dd></div>
-        <div><dt>Statistical comparison</dt><dd>Include paired forecasts with a finite, nonzero reported value. The paired t-test uses one average error difference per contract-quarter. {minimum} <a href="#report-ref-5">[5]</a></dd></div>
+        <div><dt>Statistical comparison</dt><dd>Include paired forecasts with a finite reported value for which the {errorBaseInfo(s.errorBase).label} error base can be calculated. The paired t-test uses one average error difference per contract-quarter. {minimum} <a href="#report-ref-5">[5]</a></dd></div>
         {s.backtest && <div><dt>Simulation execution</dt><dd>Use the newest order book at or before verified publication, at most {s.backtest.maxBookAgeHours} hours old. Buy eligible offers up to recorded depth and the per-update budget. The fee formula uses a {pct(s.backtest.feeRate)} coefficient on quantity × price × (1 − price), rounded up to the cent. Order-book history begins {s.backtest.bookHistoryStart} and varies by market.</dd></div>}
       </dl>
       <h5>Limitations</h5>

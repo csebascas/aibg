@@ -92,6 +92,8 @@ Answers: *at the moment MScience published an estimate, how far was it from cons
 
 ## Match & Test
 
+Accuracy divides every miss by the **error base** in `src/lib/errorBase.ts` (MASE default, Steps = Kalshi ladder strike spacing, % of reported = the original). The pipeline attaches `step` and `maseScale` to each input; every Results, Contracts and Report surface takes the selected base, except the timing check's "within 0.05% of actual" flag and the Matching tab's settlement check, which stay on % of reported. A dismissible notice at the top of Match & Test announces the test.
+
 Use synthetic inputs for tests and screenshots. Run `npm run check:research` for the study pipeline and PDF, and `npm run check:distribution` to verify the Vite packaging rules. The local working index can contain reviewer names, review times, and notes. The production build carries allowed match labels and statuses and a two-count baseline. Keep the working index and row-level diagnostics private.
 
 ## Layout

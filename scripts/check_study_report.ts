@@ -60,7 +60,7 @@ const res = await runPipeline(csv.join("\n"), index, { loadTicks: async (event) 
       bid: null, ask: null, vol: 15 + i * 10, oi: 100 })),
   }));
 } });
-const summary = await gatherReport({ res, method: "median", excluded: new Set(), funnel: funnelKeys(res, index),
+const summary = await gatherReport({ res, method: "median", errorBase: "pct", excluded: new Set(), funnel: funnelKeys(res, index),
   likely: 0, suspects: 0, analysisRevision: "synthetic-study", indexBuiltAt: index.builtAt }, new Date("2026-11-30T00:00:00Z"));
 assert.equal(summary.accuracy.quarters, 17);
 assert.equal(summary.accuracy.estimates, 34);
@@ -70,6 +70,17 @@ assert.equal(baseline.publications, 36);
 assert.equal(baseline.selected, 35);
 assert.equal(baseline.settledQuarters, 18);
 assert.equal(baseline.settled, 35);
+// Same study under the other bases. Every ladder is 90/100/110 (Steps = 10); the file has no earlier years, so MASE scores nothing.
+const steps = await gatherReport({ res, method: "median", errorBase: "steps", excluded: new Set(), funnel: funnelKeys(res, index),
+  likely: 0, suspects: 0, analysisRevision: "synthetic-study", indexBuiltAt: index.builtAt }, new Date("2026-11-30T00:00:00Z"));
+assert.equal(steps.errorBase, "steps");
+assert.equal(steps.accuracy.quarters, 17);
+assert.equal(steps.accuracy.mCloser + steps.accuracy.kCloser + steps.accuracy.ties, summary.accuracy.mCloser + summary.accuracy.kCloser + summary.accuracy.ties);
+assert.equal(steps.accuracy.mCloser, summary.accuracy.mCloser, "the base never changes who was closer");
+const mase = await gatherReport({ res, method: "median", errorBase: "mase", excluded: new Set(), funnel: funnelKeys(res, index),
+  likely: 0, suspects: 0, analysisRevision: "synthetic-study", indexBuiltAt: index.builtAt }, new Date("2026-11-30T00:00:00Z"));
+assert.equal(mase.accuracy.quarters, 0);
+for (const s of [steps, mase]) assert.ok((await buildReportPdf({ ...s, synthetic: true })).length > 10000);
 const bytes = await buildReportPdf({ ...summary, synthetic: true });
 assert.ok(bytes.length > 10000);
 if (process.env.AIBG_STUDY_PDF) writeFileSync(process.env.AIBG_STUDY_PDF, bytes);

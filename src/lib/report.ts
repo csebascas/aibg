@@ -4,6 +4,7 @@
 // the person downloads them. Colors are the light-theme values of the tokens in src/styles.css.
 
 import { PDFDocument, PDFString, StandardFonts, rgb, type PDFFont, type PDFPage } from "pdf-lib";
+import { errorBaseInfo, errorBaseSentence, errorName, errTxt, MASE_MIN_CHANGES, NEEDS, signedErrTxt, tickTxt, type ErrorBase } from "./errorBase";
 import { MIN_REPORT_QUARTERS } from "./scoring";
 import { FUNNEL_COLORS, FUNNEL_HEIGHT, funnelSegment } from "./reportFunnel";
 import { REPORT_LIMITATIONS, REPORT_REFERENCES } from "./reportReferences";
@@ -31,6 +32,8 @@ export interface ReportSummary {
   synthetic?: true;
   /** How Kalshi's number was read: "50% threshold" or "Distribution mean". */
   methodLabel: string;
+  /** What every miss is divided by (errorBase.ts). */
+  errorBase: ErrorBase;
   provenance: { runId: string; indexVersion: string; indexBuiltAt: string; analysisRevision: string };
   excluded: { quarters: number; estimates: number };
   rules: { spreadCapCents: number; staleHours: number; nearCloseHours: number; fiscalWindowDays: [number, number] };
@@ -44,6 +47,8 @@ export interface ReportSummary {
   accuracy: {
     /** Contract-quarters and estimates with a reported number, scored. */
     quarters: number; estimates: number;
+    /** Linked contract-quarters with a market estimate and a reported value that the error base cannot score. */
+    noScale: number;
     mMedian: number | null; kMedian: number | null; mMean: number | null; kMean: number | null;
     mCloser: number; kCloser: number; ties: number;
     /** Paired test on M Science error minus Kalshi error, per contract-quarter (below 0 = M Science closer). */
@@ -87,13 +92,11 @@ export function pdfSafe(s: string): string {
 // ── numbers in words ──
 
 const pct = (v: number | null | undefined, d = 1) => (v === null || v === undefined || !Number.isFinite(v) ? "-" : `${(v * 100).toFixed(d)}%`);
-const pts = (v: number) => `${(Math.abs(v) * 100).toFixed(1)}`;
 const usd = (v: number) => `${v < 0 ? "-" : ""}$${Math.abs(v).toLocaleString("en-US", { maximumFractionDigits: 0 })}`;
 const signedUsd = (v: number) => `${v > 0 ? "+" : ""}${usd(v)}`;
 const cents = (v: number | null, signed = false) => (v === null ? "-" : `${signed && v > 0 ? "+" : v < 0 ? "-" : ""}${Math.abs(v).toFixed(1)}¢`);
 const payout = (e: { avgMid: number | null; avgEdge: number | null }) => (e.avgMid === null || e.avgEdge === null ? null : e.avgMid + e.avgEdge);
 const pTxt = (p: number | null) => (p === null ? "p = -" : p < 0.001 ? "p < 0.001" : `p = ${p.toFixed(3)}`);
-const signedPts = (v: number | null) => v === null ? "-" : `${v < 0 ? "-" : v > 0 ? "+" : ""}${pts(v)} pp`;
 const plural = (n: number, one: string, many = `${one}s`) => `${n.toLocaleString("en-US")} ${n === 1 ? one : many}`;
 
 // ── palette (light theme of src/styles.css) ──
@@ -125,6 +128,10 @@ interface Tok { t: string; f: PDFFont; glue: boolean }
 type Swatch = "box" | "dot" | "line" | "x" | "diamond";
 
 export async function buildReportPdf(s: ReportSummary): Promise<Uint8Array> {
+  const eb = s.errorBase;
+  const err = (v: number | null) => (v === null ? "-" : errTxt(v, eb)), sErr = (v: number | null) => (v === null ? "-" : signedErrTxt(v, eb));
+  // Hyndman & Koehler [4] covers percentage errors and MASE, not the Steps ruler.
+  const cite = (sentence: string) => (eb === "steps" ? sentence : sentence.replace(/\.$/, " [4]."));
   const doc = await PDFDocument.create();
   const R = await doc.embedFont(StandardFonts.TimesRoman);
   const B = await doc.embedFont(StandardFonts.TimesRomanBold);
@@ -297,7 +304,7 @@ export async function buildReportPdf(s: ReportSummary): Promise<Uint8Array> {
     const L = x + 40, T = top - 30, Bm = top - h + 34, pw = w - 40 - 6, ph = T - Bm;
     const vals = groups.flatMap((g) => [g.mErr, g.kErr]).filter((v): v is number => v !== null && Number.isFinite(v));
     const tk = ticks(0, Math.max(0.01, ...vals) * 1.12, 4), Y = (v: number) => Bm + (v / tk.at(-1)!) * ph;
-    for (const t of tk) { line(L, Y(t), L + pw, Y(t), t === 0 ? C.axis : C.grid, t === 0 ? 0.9 : 0.6); put(`${Math.round(t * 1000) / 10}%`, L - 5, Y(t) - 3, 8.5, R, C.muted, "r"); }
+    for (const t of tk) { line(L, Y(t), L + pw, Y(t), t === 0 ? C.axis : C.grid, t === 0 ? 0.9 : 0.6); put(eb === "pct" ? `${Math.round(t * 1000) / 10}%` : tickTxt(t, eb), L - 5, Y(t) - 3, 8.5, R, C.muted, "r"); }
     const slot = pw / groups.length, bw = Math.min(36, slot * 0.27);
     groups.forEach((g, i) => {
       const cx = L + slot * (i + 0.5);
@@ -307,7 +314,7 @@ export async function buildReportPdf(s: ReportSummary): Promise<Uint8Array> {
       ([[g.mErr, C.client, -1], [g.kErr, C.kalshi, 1]] as const).forEach(([v, color, side]) => {
         const bx = side < 0 ? cx - bw - 2 : cx + 2;
         rect(bx, Bm, bw, Math.max(0.8, Y(v) - Bm), color);
-        put(pct(v), bx + bw / 2, Y(v) + 3, 8.5, B, C.ink, "c");
+        put(err(v), bx + bw / 2, Y(v) + 3, 8.5, B, C.ink, "c");
       });
     });
   };
@@ -319,7 +326,7 @@ export async function buildReportPdf(s: ReportSummary): Promise<Uint8Array> {
     const X = (v: number) => left + ((v + ext) / (2 * ext)) * pw;
     for (const t of tk) {
       line(X(t), bottom, X(t), top - 12, t === 0 ? C.ink : C.grid, t === 0 ? 1.1 : 0.6);
-      put(`${Math.round(t * 1000) / 10}`, X(t), bottom - 12, 8.5, R, C.muted, "c");
+      put(eb === "pct" ? `${Math.round(t * 1000) / 10}` : tickTxt(t, eb), X(t), bottom - 12, 8.5, R, C.muted, "c");
     }
     const mid = top - 28;
     line(X(ci[0]), mid, X(ci[1]), mid, C.ink, 2.2);
@@ -336,7 +343,7 @@ export async function buildReportPdf(s: ReportSummary): Promise<Uint8Array> {
 
   // ── abstract ──
   rect(ML, y + 4, 30, 3, C.client);
-  put(`${s.synthetic ? "Synthetic demonstration" : "Study report"} · generated ${s.generatedAt} · Kalshi method: ${s.methodLabel}`, ML, y - 9, 9.5, S, C.muted);
+  put(`${s.synthetic ? "Synthetic demonstration" : "Study report"} · generated ${s.generatedAt} · Kalshi method: ${s.methodLabel} · Error base: ${errorBaseInfo(eb).label}`, ML, y - 9, 9.5, S, C.muted);
   y -= 20;
   drawLines(layout(tokens(TITLE, SB), 27, CW, SB), ML, 27, 31, SB, C.ink);
   y -= 5;
@@ -357,10 +364,10 @@ export async function buildReportPdf(s: ReportSummary): Promise<Uint8Array> {
   } else {
     bullet(`Agreed default backtest: ${standard?.settledQuarters ?? 0} contract-quarters with resolved trades. ${suppressed}`);
   }
-  bullet(`Accuracy sample: **${plural(a.quarters, "contract-quarter")}** and **${plural(a.estimates, "paired publication")}**. A contract-quarter is one company, metric and fiscal period.`);
+  bullet(`Accuracy sample: **${plural(a.quarters, "contract-quarter")}** and **${plural(a.estimates, "paired publication")}**. A contract-quarter is one company, metric and fiscal period.${a.noScale ? ` ${plural(a.noScale, "further linked contract-quarter")} could not be scored because ${errorBaseInfo(eb).label} needs ${NEEDS[eb]}.` : ""}`);
   if (showAccuracy) {
-    bullet(`Median absolute percentage error: **${pct(a.mMedian)}** for M Science and **${pct(a.kMedian)}** for Kalshi. M Science was closer for ${a.mCloser} quarters, Kalshi for ${a.kCloser}, with ${a.ties} ties.`);
-    bullet(`Mean paired error difference (M Science minus Kalshi): **${signedPts(a.meanDiff)}**${a.ci ? ` (95% CI ${signedPts(a.ci[0])} to ${signedPts(a.ci[1])}; ${pTxt(a.p)})` : ""}.`);
+    bullet(`Median ${errorName(eb)}: **${err(a.mMedian)}** for M Science and **${err(a.kMedian)}** for Kalshi. M Science was closer for ${a.mCloser} quarters, Kalshi for ${a.kCloser}, with ${a.ties} ties.`);
+    bullet(`Mean paired error difference (M Science minus Kalshi): **${sErr(a.meanDiff)}**${a.ci ? ` (95% CI ${sErr(a.ci[0])} to ${sErr(a.ci[1])}; ${pTxt(a.p)})` : ""}.`);
   } else bullet(suppressed);
   if (a.quarters < HINT_N) para(`**Small sample.** With fewer than ${HINT_N} contract-quarters, treat accuracy estimates and tests as exploratory.`, { font: I, size: 10.5, color: C.bad });
   para("The sample covers only metrics with eligible Kalshi markets. Simulated returns depend on historical data coverage and assumptions about order execution.", { size: 10.5, color: C.ink2 });
@@ -397,18 +404,18 @@ export async function buildReportPdf(s: ReportSummary): Promise<Uint8Array> {
   // ── 2. accuracy ──
   newPage();
   heading("2. Forecast accuracy");
-  para("For each update, measure each forecast's absolute miss as a percentage of the magnitude of the reported value [1, 4]. Average each forecaster's misses within the period using the same updates. Give each period equal weight. The paired difference subtracts Kalshi's error from M Science's error, in percentage points. Negative values favor M Science.");
+  para(`**Error base: ${errorBaseInfo(eb).label}.** ${cite(errorBaseSentence(eb))} Average each forecaster's scaled misses within the period using the same updates. Give each period equal weight. The paired difference subtracts Kalshi's error from M Science's error, in ${eb === "pct" ? "percentage points" : errorBaseInfo(eb).unit}. Negative values favor M Science. Within a period both forecasters are divided by the same number, so the base never changes which was closer; it sets how much each period weighs.`);
   if (showAccuracy) {
     table([{ head: "", w: 175 }, { head: "M Science", w: 79, align: "r" }, { head: "Kalshi", w: 75, align: "r" }, { head: "Difference", w: CW - 329, align: "r" }], [
-      ["Median absolute percentage error", pct(a.mMedian), pct(a.kMedian), signedPts(a.mMedian !== null && a.kMedian !== null ? a.mMedian - a.kMedian : null)],
-      ["Mean absolute percentage error", pct(a.mMean), pct(a.kMean), signedPts(a.meanDiff)],
+      [`Median ${errorName(eb)}`, err(a.mMedian), err(a.kMedian), sErr(a.mMedian !== null && a.kMedian !== null ? a.mMedian - a.kMedian : null)],
+      [`Mean ${errorName(eb)}`, err(a.mMean), err(a.kMean), sErr(a.meanDiff)],
       ["Quarters with smaller error", String(a.mCloser), String(a.kCloser), `${a.ties} tied`],
-      ["95% CI for mean paired difference", "", "", a.ci ? `${signedPts(a.ci[0])} to ${signedPts(a.ci[1])}` : "-"],
+      ["95% CI for mean paired difference", "", "", a.ci ? `${sErr(a.ci[0])} to ${sErr(a.ci[1])}` : "-"],
       ["Two-sided paired t-test", "", "", pTxt(a.p)],
     ]);
     if (a.meanDiff !== null && a.ci) {
       const mean = a.meanDiff, ci = a.ci;
-      figure(75, "Mean paired difference (diamond) and its 95% confidence interval, in percentage points. Zero is the reference for equal average errors.", (x, top, w, h) => forest(x, top, w, h, mean, ci));
+      figure(75, `Mean paired difference (diamond) and its 95% confidence interval, in ${eb === "pct" ? "percentage points" : errorBaseInfo(eb).unit}. Zero is the reference for equal average errors.`, (x, top, w, h) => forest(x, top, w, h, mean, ci));
     }
     if (a.side.n >= MIN_REPORT_QUARTERS) {
       para(`Direction check: M Science pointed to the correct side of Kalshi in ${a.side.hits} of ${a.side.n} non-tied contract-quarters (${pct(a.side.hits / a.side.n, 0)}). The exact two-sided binomial test compares the hit rate with 50% (${pTxt(a.side.p)}).`, { size: 10.5 });
@@ -424,9 +431,9 @@ export async function buildReportPdf(s: ReportSummary): Promise<Uint8Array> {
       para(description, { size: 10.5 });
       const release = showAccuracy && groups.every((g) => g.n === 0 || g.n >= MIN_REPORT_QUARTERS);
       if (!release) para(suppressed, { size: 10, color: C.ink2 });
-      else if (groups.some((g) => g.n)) figure(190, "Mean absolute percentage errors by group. Lower bars indicate smaller errors.", (x, top, w, h) => groupedBars(x, top, w, h, groups, "quarter"));
+      else if (groups.some((g) => g.n)) figure(190, `Mean ${errorName(eb)} by group. Lower bars indicate smaller errors.`, (x, top, w, h) => groupedBars(x, top, w, h, groups, "quarter"));
       table([{ head: "Group", w: 178 }, { head: "Quarters", w: 55, align: "r" }, { head: "M Science closer", w: 85, align: "r" }, { head: "M Science error", w: 81, align: "r" }, { head: "Kalshi error", w: CW - 399, align: "r" }],
-        groups.map((g) => [g.label, String(g.n), release ? pct(g.mCloser, 0) : "-", release ? pct(g.mErr) : "-", release ? pct(g.kErr) : "-"]));
+        groups.map((g) => [g.label, String(g.n), release ? pct(g.mCloser, 0) : "-", release ? err(g.mErr) : "-", release ? err(g.kErr) : "-"]));
     });
   }
 
@@ -519,8 +526,9 @@ export async function buildReportPdf(s: ReportSummary): Promise<Uint8Array> {
   });
   keepTogether(() => {
     heading("Statistical analysis", 2);
-    bullet("Include a paired update when both forecasts are available and the reported value is finite and nonzero. Average the paired errors within each quarter before testing the mean difference.");
-    bullet("For the direction check, subtract the Kalshi forecast from the M Science forecast and from the reported value. Scale both gaps by the magnitude of the reported value and average each gap within the quarter. Count matching signs as hits and omit ties. Test the hit rate against 50%.");
+    bullet(`**Error base (${errorBaseInfo(eb).label}).** ${cite(errorBaseSentence(eb))}`);
+    bullet(`Include a paired update when both forecasts are available, the reported value is finite, and the error base is defined for it${eb === "pct" ? " (a nonzero reported value)" : eb === "steps" ? " (a ladder with two or more strikes)" : ` (at least ${MASE_MIN_CHANGES} earlier same-period-last-year changes)`}. Average the paired errors within each quarter before testing the mean difference.`);
+    bullet("For the direction check, subtract the Kalshi forecast from the M Science forecast and from the reported value. Scale both gaps by the error base and average each gap within the quarter. Count matching signs as hits and omit ties. Test the hit rate against 50%.");
     bullet(`The report publishes aggregate outcomes and sample counts. ${suppressed}`);
 
   });

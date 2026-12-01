@@ -70,6 +70,17 @@ ok(/^[0-9a-f]{64}$/.test(r.manifest.csvHash) && r.manifest.runId === r.audit.run
 ok(!JSON.stringify(r.manifest).includes("garbage"), "manifest holds hash only");
 ok(r.audit.all().some((x) => x.stage === "ingest") && r.audit.all().some((x) => x.stage === "select") && r.audit.all().some((x) => x.rule === "k_estimate") && r.audit.all().some((x) => x.rule === "k_failed"), "one log across stages");
 ok(r.tests.groups.length > 0, "tests ran");
+ok(bbb.input!.step === 5 && bbb.input!.maseScale === null, "Steps comes from the event ladder; no MASE scale without earlier reported values");
+
+// MASE reads every reported value in the file, including periods with no Kalshi event.
+const history = await runPipeline([hdr, line("AAA|Sales|2026|Q3", 101, 99, "103"),
+  ...[80, 81, 84, 89, 96].map((a, i) => `AAA|Sales|${2021 + i}|Q3,${2021 + i}-09-30,END_OF_QUARTER,${2021 + i}-10-20 14:00,90,90,${a},USD,T1`)].join("\n"), index, { loadTicks });
+const aaa = history.rows.find((x) => x.status === "scored")!;
+ok(history.rows.filter((x) => x.status === "no_contract").length === 5, "history rows have no contract but still feed MASE");
+ok(aaa.input!.maseScale === 4 && aaa.input!.step === 5, `MASE scale = mean(|81-80|,|84-81|,|89-84|,|96-89|) = 4 (got ${aaa.input!.maseScale})`);
+const maseObs = observations(history, "median", undefined, "mase");
+ok(maseObs.length === 1 && Math.abs(maseObs[0].absErrM - 0.5) < 1e-12, "MASE miss = |101 - 103| / 4");
+ok(Math.abs(observations(history, "median", undefined, "steps")[0].absErrM - 0.4) < 1e-12, "Steps miss = |101 - 103| / 5");
 ok(r.leadTime.some((x) => x.window.label === "60–31" && x.rows.length > 0), "pipeline exposes ordered lead-time groups");
 
 // Several M Science revisions of one contract use different timestamps, but share one
@@ -107,11 +118,13 @@ ok(methodSample.rows[2].status === "unscorable", "zero actual has explicit statu
 for (const [method, ticker] of [["median", "AAA"], ["pdf", "BBB"]] as const) {
   const detailed = runMkTests(comparisonInputs(methodSample, method));
   const selected = comparisons(methodSample, method);
-  const headline = observations(methodSample, method);
+  const headline = observations(methodSample, method, undefined, "pct");
   ok(detailed.rows.length === 1 && selected.length === 1 && headline.length === 1, `${method} same scope across results surfaces`);
   ok(detailed.rows[0].matchKey.startsWith(ticker) && detailed.rows[0].absErrK === selected[0].score.absErrK, `${method} pairs with its own selected Kalshi estimate`);
   ok(comparisons(methodSample, method, new Set([selected[0].row.key])).length === 0, "manual exclusion reaches shared observations");
 }
+ok(comparisons(methodSample, "median", undefined, "steps").some(({ row }) => row.status === "unscorable" && row.row!.A === 0), "a zero actual is scorable in Steps");
+ok(!comparisons(methodSample, "median", undefined, "pct").some(({ row }) => row.row!.A === 0), "a zero actual stays out of % of reported");
 
 // header-only problem: every line rejected, nothing thrown
 const bad = await runPipeline("a,b\n1,2\n3,4", index, { loadTicks });

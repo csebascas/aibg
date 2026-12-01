@@ -16,33 +16,40 @@ A_T = "{http://schemas.openxmlformats.org/drawingml/2006/main}t"
 C_NV_PR = "{http://schemas.openxmlformats.org/presentationml/2006/main}cNvPr"
 METHODS = {"median": "50% threshold", "pdf": "distribution mean"}
 GROUPS = {"all": "all quarters", "T1": "tier T1", "T2": "tier T2", "high": "high volume"}
+# What each miss was divided by (src/lib/errorBase.ts). Exports from before 2026-11-30 have no errorBase: they are % of reported.
+BASES = {
+    "pct": ("% of reported", "absolute percentage error", lambda v: f"{v * 100:+.1f} pp"),
+    "steps": ("Steps", "error in Kalshi ladder steps (miss / gap between neighbouring strikes)", lambda v: f"{v:+.2f} steps"),
+    "mase": ("MASE", "scaled error (miss / the metric's typical change from a year earlier)", lambda v: f"{v:+.2f}x"),
+}
 
 
 def findings(summary):
     """Read both current and legacy summaries without carrying forward individual errors."""
-    if summary.get("schemaVersion", 1) not in (1, 2):
+    if summary.get("schemaVersion", 1) not in (1, 2, 3):
         raise ValueError("Unsupported findings export version. Export the findings again from the dashboard.")
     aggregate = summary["all"]
     n = aggregate["n"]
     method = METHODS.get(summary.get("method"), "method not recorded")
     group = GROUPS.get(summary.get("group"), "group not recorded")
     excluded = summary.get("excludedContractCount")
-    scope = f"{n} contract-quarters · {group} · Kalshi {method}"
+    base_label, base_name, fmt = BASES.get(summary.get("errorBase", "pct"), BASES["pct"])
+    scope = f"{n} contract-quarters · {group} · Kalshi {method} · error base {base_label}"
     if excluded:
         scope += f" · {excluded} manual exclusions across the run"
     if n < MIN_QUARTERS:
         return scope, [], f"Fewer than {MIN_QUARTERS} quarters contributed. Aggregate accuracy results are withheld."
 
     mean, ci, p = aggregate["meanDiff"], aggregate["ci"], aggregate["pPaired"]
-    gap = f"{mean * 100:+.1f} pp" if mean is not None else "Unavailable"
+    gap = fmt(mean) if mean is not None else "Unavailable"
     test = "Unavailable" if p is None else "p < 0.001" if p < 0.001 else f"p = {p:.3f}"
     tiles = [
         (f"{aggregate['mscienceCloser']} of {n}", "M Science had smaller error"),
         (gap, "Mean paired error difference"),
         (test, "Two-sided paired t-test"),
     ]
-    interval = f" 95% confidence interval: {ci[0] * 100:+.1f} to {ci[1] * 100:+.1f} pp." if ci else ""
-    note = f"M Science minus Kalshi absolute percentage error. Negative differences favor M Science.{interval}"
+    interval = f" 95% confidence interval: {fmt(ci[0])} to {fmt(ci[1])}." if ci else ""
+    note = f"M Science minus Kalshi {base_name}. Negative differences favor M Science.{interval}"
     if n < 30:
         note += " Treat the small-sample results as exploratory."
     return scope, tiles, note
@@ -101,7 +108,7 @@ def build_deck(template, output, summary):
     clone_title(base, second, "NEXT ", "STEPS", "Test forecast accuracy as more company results arrive")
     steps = [
         ("01", "Pair estimates", "Read Kalshi prices at the timestamp of each eligible M Science publication."),
-        ("02", "Compare forecast errors", "Compare both forecasts with the reported figure and average publication-level errors within each contract-quarter."),
+        ("02", "Compare forecast errors", "Compare both forecasts with the reported figure, scale each miss by the error base (MASE by default; Steps and % of reported as checks), and average within each contract-quarter."),
         ("03", "Track timing and coverage", "Compare errors across publication windows and track which market links and prices were usable."),
     ]
     for i, (number, title, body) in enumerate(steps):
@@ -119,12 +126,17 @@ def build_deck(template, output, summary):
 def selftest():
     aggregate = {"n": 8, "meanDiff": -0.02, "ci": [-0.04, 0.01], "pPaired": 0.09, "mscienceCloser": 5}
     legacy = {"all": {**aggregate, "diffs": [0.91234]}, "extremeCount": 1, "extremeCutoff": 0.3, "withoutExtreme": {"n": 7}}
-    current = {"schemaVersion": 2, "all": aggregate, "method": "median", "group": "T1", "excludedContractCount": 2}
+    current = {"schemaVersion": 3, "errorBase": "pct", "all": aggregate, "method": "median", "group": "T1", "excludedContractCount": 2}
     assert findings(legacy)[1] == findings(current)[1]
     assert "5 of 8" in repr(findings(current)) and "+1.0 pp" in findings(current)[2]
     assert "tier T1" in findings(current)[0] and "2 manual exclusions across the run" in findings(current)[0]
     assert "0.91234" not in repr(findings(legacy))
     assert findings({"schemaVersion": 2, "all": {"n": 4}})[1] == []
+    assert "error base % of reported" in findings(legacy)[0], "exports without errorBase read as % of reported"
+    steps = findings({**current, "errorBase": "steps", "all": {**aggregate, "meanDiff": -0.4, "ci": [-0.9, 0.1]}})
+    assert "-0.40 steps" in repr(steps[1]) and "+0.10 steps" in steps[2] and "ladder steps" in steps[2] and "error base Steps" in steps[0]
+    mase = findings({**current, "errorBase": "mase"})
+    assert "-0.02x" in repr(mase[1]) and "typical change" in mase[2] and "pp" not in mase[2]
     print("findings deck schema checks passed")
 
 

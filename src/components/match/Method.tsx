@@ -1,5 +1,6 @@
 import { DEFAULT_THRESHOLDS } from "../../lib/audit";
 import { DEFAULT_RULES } from "../../lib/backtest";
+import { FAR_OUT, MASE_MAX_CHANGES, MASE_MIN_CHANGES } from "../../lib/errorBase";
 import { LEAD_TIME_WINDOWS } from "../../lib/mkTests";
 import { MIN_REPORT_QUARTERS } from "../../lib/scoring";
 import { NEAR_CLOSE_HOURS } from "../../lib/select";
@@ -31,17 +32,25 @@ export function Method() {
     </ol>
 
     <h4>3. Compare forecast errors</h4>
+    <p className="mt-warn"><b>Testing a new error base.</b> Misses used to be divided by the reported value (% of reported). That lets metrics near zero, like comps and growth rates, swamp the average: on a comps ladder one strike-to-strike gap can be 100% of the reported value, while on a store-count ladder it is under 0.1%. The page now defaults to <b>MASE</b> and offers <b>Steps</b> as a check. Choose with <b>Error base</b> above the Results, Contracts and Report tabs.</p>
+    <p><b>Error base</b> · the number each miss is divided by before misses from different metrics are averaged. Pick one of three:</p>
+    <dl className="mt-test-variables">
+      <div><dt>MASE scale</dt><dd><b>Default.</b> The metric&rsquo;s typical change from the same period a year earlier. Take every earlier period of the same ticker and metric in the M Science file whose value a year before is also known, keep the {MASE_MAX_CHANGES} most recent, and average |A − A one year before|. MASE is the pre-chosen primary base; Steps and % of reported are sensitivity checks. At least {MASE_MIN_CHANGES} such changes are required: about two years of earlier quarters for a quarterly row, or five earlier full years for a full-year row (full-year rows use only earlier full years). This is the mean absolute scaled error of Hyndman &amp; Koehler (2006). Error 1.0 = missed by a typical year&rsquo;s change.</dd></div>
+      <div><dt>Steps</dt><dd>The gap between neighbouring strikes on that event&rsquo;s Kalshi ladder. Sort the distinct strikes, take each gap to the next one, and use the median gap (so one wide tail rung does not set it). Strikes 90, 100, 110 give Steps = 10, so a miss of 25 is 2.5 steps. Needs at least two strikes. Error 1.0 = one rung off.</dd></div>
+      <div><dt>% of reported (|A|)</dt><dd>The original measure: the size of the reported value. Undefined when A = 0, and very large when A is near 0.</dd></div>
+    </dl>
     <ol>
-      <li>Keep an update when both forecasts are available and the reported value is finite and nonzero. A Kalshi forecast of zero qualifies.</li>
-      <li>For each forecaster, divide the absolute difference from the reported value by the magnitude of that value and multiply by 100.</li>
+      <li>Keep an update when both forecasts are available, the reported value is finite, and the chosen error base is defined for it (MASE: at least {MASE_MIN_CHANGES} earlier same-period-last-year changes; Steps: two or more strikes; % of reported: a nonzero reported value). A Kalshi forecast of zero qualifies.</li>
+      <li>For each forecaster, divide the absolute difference from the reported value by the error base: <code>|M − A| ÷ base</code> and <code>|K − A| ÷ base</code>.</li>
       <li>Average each forecaster's errors across the same updates within a contract-quarter. Give each quarter equal weight.</li>
-      <li>Subtract Kalshi's error from M Science's error. The difference is in percentage points. Negative values favor M Science.</li>
+      <li>Subtract Kalshi's error from M Science's error. The difference is in the base&rsquo;s unit (multiples of the yearly change, ladder steps, or percentage points). Negative values favor M Science.</li>
     </ol>
-    <p>For the consensus comparison, calculate both consensus and Kalshi errors on the subset of updates with consensus available.</p>
+    <p>Within a contract-quarter M Science and Kalshi are divided by the same number, so the base never changes who was closer on that quarter. It changes how much each quarter weighs in the average and the tests, and overall win counts can still move because each base includes a different set of quarters. The timing check and the Matching tab&rsquo;s settlement check always use % of reported, because they flag suspicious rows rather than score accuracy. <b>Does the error base change the answer?</b> on the Results tab runs all three side by side and shows how many quarters have the history MASE needs.</p>
+    <p>For the consensus comparison, calculate both consensus and Kalshi errors on the subset of updates with consensus available. The far-out shortcut offers to leave out quarters whose error difference exceeds {FAR_OUT.pct * 100} points (% of reported), {FAR_OUT.steps} steps, or {FAR_OUT.mase}× the yearly change (MASE).</p>
 
     <h4>4. Uncertainty and direction</h4>
     <p><b>n</b> counts contributing contract-quarters. The paired t-test evaluates a mean difference of zero and supplies a 95% confidence interval. The signed-rank test compares paired differences using their ranks.</p>
-    <p>For the direction check, measure how far the M Science forecast and the reported value are above or below the Kalshi forecast. Divide both signed gaps by the magnitude of the reported value and average each gap within the quarter. Matching signs count as hits. Ties are omitted. The two-sided binomial test compares the resulting hit rate to 50%. A p-value measures how extreme the observations are under the test assumptions. Multiple metrics from one company can be related, and subgroup comparisons are exploratory.</p>
+    <p>For the direction check, measure how far the M Science forecast and the reported value are above or below the Kalshi forecast. Divide both signed gaps by the error base and average each gap within the quarter (the base is the same for both gaps, so it never flips a sign). Matching signs count as hits. Ties are omitted. The two-sided binomial test compares the resulting hit rate to 50%. A p-value measures how extreme the observations are under the test assumptions. Multiple metrics from one company can be related, and subgroup comparisons are exploratory.</p>
 
     <h4>5. Timing and volume</h4>
     <p><b>Lead time</b> is the elapsed time from the market observation cutoff to midnight UTC on the indexed public report day. Window labels in days are {LEAD_TIME_WINDOWS.map((w) => w.label).join(", ")}. Fractional days fall in the window above each shared boundary. A quarter contributes once to each window in which it has eligible observations.</p>

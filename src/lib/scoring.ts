@@ -1,3 +1,4 @@
+import type { ErrorBase } from "./errorBase";
 import { residuals, type MkInput } from "./mkTests";
 import type { PipelineResult, PipelineRow } from "./pipeline";
 
@@ -24,16 +25,17 @@ export function comparisonInputs(res: PipelineResult, method: KMethod, excluded?
   });
 }
 
-export function comparisons(res: PipelineResult, method: KMethod, excluded?: ReadonlySet<string>) {
+/** Every scorable publication under the method and error base (pct by default: "within 0.05% of actual" style checks). */
+export function comparisons(res: PipelineResult, method: KMethod, excluded?: ReadonlySet<string>, base: ErrorBase = "pct") {
   return res.rows.flatMap((row) => {
     if (excluded?.has(row.key) || !row.row || !row.event || !row.k) return [];
     const input = inputFor(row, method);
     if (!input || input.K === null || input.A === null) return [];
-    const [score] = residuals([input]).rows;
+    const [score] = residuals([input], base).rows;
     return score ? [{ row, input: { ...input, K: input.K, A: input.A }, score, volume: row.k.volume }] : [];
   });
 }
 
-export function observations(res: PipelineResult, method: KMethod, excluded?: ReadonlySet<string>) {
-  return comparisons(res, method, excluded).map(({ score, volume }) => ({ ...score, volume }));
+export function observations(res: PipelineResult, method: KMethod, excluded: ReadonlySet<string> | undefined, base: ErrorBase) {
+  return comparisons(res, method, excluded, base).map(({ score, volume }) => ({ ...score, volume }));
 }

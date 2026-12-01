@@ -1,8 +1,10 @@
 // Step 6 of the match-key pipeline: how far off were MScience (M), the consensus (C) and the Kalshi market's middle guess (K)
 // from the reported number (A), and is MScience (or the consensus) really closer than the market?
+// Every miss is divided by the chosen error base (errorBase.ts: MASE, Steps or % of reported) before averaging.
 // Pure functions over numbers. Rows are never logged or stored here. Reuses erfc/signTestP/median instead of duplicating them.
 
 import { erfc } from "./analysis";
+import { errTxt, MASE_MIN_CHANGES, type ErrorBase } from "./errorBase";
 import { median, signTestP } from "./estimateStats";
 
 export type MkTier = "T1" | "T2";
@@ -22,6 +24,10 @@ export interface MkInput {
   sigmaK: number | null;
   /** Reported number; null = not reported yet. */
   A: number | null;
+  /** Steps base: median gap between neighbouring strikes of this event's Kalshi ladder (same units as A). */
+  step?: number | null;
+  /** MASE base: mean |same-period-last-year change| of A over earlier reported periods (errorBase.ts). */
+  maseScale?: number | null;
   /** Volume class from kEstimate; rows without one only appear in the "all volume" groups. */
   vol?: MkVol | null;
 }
@@ -32,7 +38,7 @@ export interface Resid {
   vol: MkVol | null;
   /** Elapsed days from the estimate snapshot to the public report timestamp; null when unavailable. */
   daysBeforeReport: number | null;
-  /** (X - A) / |A| */
+  /** (X - A) / scale, where scale is the error base: |A| (pct), the ladder step (steps) or the MASE scale. */
   errM: number; errK: number; errC: number | null;
   absErrM: number; absErrK: number; absErrC: number | null;
   /** absErrK - absErrM. Positive = MScience was closer than the market. */
@@ -60,15 +66,28 @@ export interface Excluded { matchKey: string; reason: string }
 const sgn = (x: number) => (x > 0 ? 1 : x < 0 ? -1 : 0);
 const fin = (x: number | null | undefined): x is number => typeof x === "number" && Number.isFinite(x);
 
-/** Residuals for every row that has what it needs (M, K, and a non-zero reported A). Others are listed, never dropped silently. */
-export function residuals(inputs: MkInput[]): { rows: Resid[]; excluded: Excluded[] } {
+const NO_SCALE: Record<Exclude<ErrorBase, "pct">, string> = {
+  steps: "Kalshi ladder has fewer than two strikes (no step size)",
+  mase: `fewer than ${MASE_MIN_CHANGES} earlier same-period-last-year changes in the reported number (no MASE scale)`,
+};
+
+/** The number every miss of this row is divided by, or null when the base is undefined for it. */
+export function scaleFor(r: Pick<MkInput, "A" | "step" | "maseScale">, base: ErrorBase): number | null {
+  const s = base === "pct" ? (fin(r.A) ? Math.abs(r.A) : null) : base === "steps" ? r.step : r.maseScale;
+  return fin(s) && s > 0 ? s : null;
+}
+
+/** Residuals for every row that has what it needs (M, K, a reported A and a positive scale). Others are listed, never dropped silently. */
+export function residuals(inputs: MkInput[], base: ErrorBase = "pct"): { rows: Resid[]; excluded: Excluded[] } {
   const rows: Resid[] = [], excluded: Excluded[] = [];
   for (const r of inputs) {
     if (!fin(r.A)) { excluded.push({ matchKey: r.matchKey, reason: "not reported yet" }); continue; }
-    if (r.A === 0) { excluded.push({ matchKey: r.matchKey, reason: "reported number is 0 (percent error undefined)" }); continue; }
+    if (base === "pct" && r.A === 0) { excluded.push({ matchKey: r.matchKey, reason: "reported number is 0 (percent error undefined)" }); continue; }
     if (!fin(r.K)) { excluded.push({ matchKey: r.matchKey, reason: "no market middle guess" }); continue; }
     if (!fin(r.M)) { excluded.push({ matchKey: r.matchKey, reason: "no MScience estimate" }); continue; }
-    const err = (x: number) => (x - r.A!) / Math.abs(r.A!);
+    const scale = scaleFor(r, base);
+    if (scale === null) { excluded.push({ matchKey: r.matchKey, reason: NO_SCALE[base as Exclude<ErrorBase, "pct">] }); continue; }
+    const err = (x: number) => (x - r.A!) / scale;
     const errM = err(r.M), errK = err(r.K), errC = fin(r.C) ? err(r.C) : null;
     const absErrM = Math.abs(errM), absErrK = Math.abs(errK), absErrC = errC === null ? null : Math.abs(errC);
     rows.push({
@@ -144,8 +163,8 @@ export interface LeadTimeGroupResult { window: LeadTimeWindow; rows: Resid[]; gr
  * Statistical results by when MScience published relative to the report day.
  * Each contract-quarter contributes once inside a window, even when it has multiple revisions there.
  */
-export function leadTimeResults(inputs: MkInput[]): LeadTimeGroupResult[] {
-  const { rows: updates } = residuals(inputs);
+export function leadTimeResults(inputs: MkInput[], base: ErrorBase = "pct"): LeadTimeGroupResult[] {
+  const { rows: updates } = residuals(inputs, base);
   const excluded: LeadTimeExcluded = { noReportTime: 0, tooLate: 0, tooEarly: 0 };
   const byWindow = new Map<LeadTimeWindow["label"], Resid[]>();
   for (const w of LEAD_TIME_WINDOWS) byWindow.set(w.label, []);
@@ -161,7 +180,7 @@ export function leadTimeResults(inputs: MkInput[]): LeadTimeGroupResult[] {
   }
   return LEAD_TIME_WINDOWS.map((window) => {
     const rows = aggregateContracts(byWindow.get(window.label)!);
-    return { window, rows, group: groupResult(window.label, rows, "all", "all"), excluded: { ...excluded } };
+    return { window, rows, group: groupResult(window.label, rows, "all", "all", base), excluded: { ...excluded } };
   });
 }
 
@@ -244,7 +263,8 @@ export const HINT_BELOW = 30;
 
 const mean = (xs: number[]) => xs.reduce((a, b) => a + b, 0) / xs.length;
 const pct = (x: number, dp = 1) => `${(x * 100).toFixed(dp)}%`;
-const pts = (x: number) => `${(x * 100).toFixed(1)} points`;
+/** A difference of two misses in words: percentage points for pct, else the base's own unit. */
+const pts = (x: number, base: ErrorBase) => base === "pct" ? `${(x * 100).toFixed(1)} points` : base === "steps" ? errTxt(x, base) : `${x.toFixed(2)} × the typical yearly change`;
 const pTxt = (p: number) => (p < 0.001 ? "p < 0.001" : `p = ${p.toFixed(3)}`);
 
 export interface PairedT {
@@ -344,11 +364,11 @@ export function directionTest(est: (number | null)[], truth: number[]): Directio
 
 const who = (side: "M" | "C") => (side === "M" ? "MScience" : "The consensus");
 
-function pairedLine(side: "M" | "C", r: PairedT): string {
+function pairedLine(side: "M" | "C", r: PairedT, base: ErrorBase): string {
   if (r.tooFew) return `Not enough matched reports to compare (${r.n}).`;
   const m = r.meanD!, name = who(side);
-  const closer = m > 0 ? `${name} missed by ${pts(Math.abs(m))} less than the market` : m < 0 ? `${name} missed by ${pts(Math.abs(m))} more than the market` : `${name} and the market missed by the same amount`;
-  return `On average ${closer} (95% confidence interval for ${side === "M" ? "M Science" : "consensus"} minus Kalshi: ${pts(-r.ci![1])} to ${pts(-r.ci![0])}, ${pTxt(r.p!)}).${r.hint ? ` Small sample: ${r.n} contract-quarters.` : ""}`;
+  const closer = m > 0 ? `${name} missed by ${pts(Math.abs(m), base)} less than the market` : m < 0 ? `${name} missed by ${pts(Math.abs(m), base)} more than the market` : `${name} and the market missed by the same amount`;
+  return `On average ${closer} (95% confidence interval for ${side === "M" ? "M Science" : "consensus"} minus Kalshi: ${pts(-r.ci![1], base)} to ${pts(-r.ci![0], base)}, ${pTxt(r.p!)}).${r.hint ? ` Small sample: ${r.n} contract-quarters.` : ""}`;
 }
 
 function wilcoxonLine(side: "M" | "C", r: Wilcoxon): string {
@@ -379,6 +399,8 @@ export interface GroupResult {
   label: string;
   tier: MkTier | "all";
   vol: "all" | "HIGH_VOL";
+  /** What each miss was divided by. */
+  base: ErrorBase;
   /** Rows in the group (before dropping those without a consensus for the C tests). */
   n: number;
   m: SideTests;
@@ -388,38 +410,38 @@ export interface GroupResult {
   meanGapMK: number | null;
 }
 
-function sideTests(side: "M" | "C", rows: Resid[]): SideTests {
+function sideTests(side: "M" | "C", rows: Resid[], base: ErrorBase): SideTests {
   const use = rows.filter((r) => (side === "M" ? true : r.dC !== null));
   const d = use.map((r) => (side === "M" ? r.d : r.dC!));
   const est = use.map((r) => (side === "M" ? r.sgnM : r.sgnC));
   const paired = pairedT(d), w = wilcoxon(d), dir = directionTest(est, use.map((r) => side === "M" ? r.sgnA : r.sgnAC!));
   return {
     side, n: use.length, paired, wilcoxon: w, direction: dir, medianD: d.length ? median(d) : null,
-    plain: { paired: pairedLine(side, paired), wilcoxon: wilcoxonLine(side, w), direction: directionLine(side, dir) },
+    plain: { paired: pairedLine(side, paired, base), wilcoxon: wilcoxonLine(side, w), direction: directionLine(side, dir) },
   };
 }
 
-export function groupResult(label: string, rows: Resid[], tier: MkTier | "all", vol: "all" | "HIGH_VOL"): GroupResult {
+export function groupResult(label: string, rows: Resid[], tier: MkTier | "all", vol: "all" | "HIGH_VOL", base: ErrorBase = "pct"): GroupResult {
   const zs = rows.filter((r) => r.zA !== null).map((r) => Math.abs(r.zA!));
   const gaps = rows.flatMap((r) => r.gapMK === null ? [] : [r.gapMK]);
   return {
-    label, tier, vol, n: rows.length, m: sideTests("M", rows), c: sideTests("C", rows),
+    label, tier, vol, base, n: rows.length, m: sideTests("M", rows, base), c: sideTests("C", rows, base),
     medianAbsZ: zs.length ? median(zs) : null, meanGapMK: gaps.length ? mean(gaps) : null,
   };
 }
 
-export interface MkReport { /** One row per contract-quarter (the statistical unit). */ rows: Resid[]; /** One row per timestamped estimate update. */ updates: Resid[]; excluded: Excluded[]; groups: GroupResult[] }
+export interface MkReport { base: ErrorBase; /** One row per contract-quarter (the statistical unit). */ rows: Resid[]; /** One row per timestamped estimate update. */ updates: Resid[]; excluded: Excluded[]; groups: GroupResult[] }
 
 /** Residuals, then every test for each of: all / T1 / T2, each over all volume and over HIGH_VOL only. */
-export function runMkTests(inputs: MkInput[]): MkReport {
-  const { rows: updates, excluded } = residuals(inputs);
+export function runMkTests(inputs: MkInput[], base: ErrorBase = "pct"): MkReport {
+  const { rows: updates, excluded } = residuals(inputs, base);
   const rows = aggregateContracts(updates);
   const groups: GroupResult[] = [];
   for (const vol of ["all", "HIGH_VOL"] as const) {
     for (const tier of ["all", "T1", "T2"] as const) {
       const sub = rows.filter((r) => (tier === "all" || r.tier === tier) && (vol === "all" || r.vol === "HIGH_VOL"));
-      groups.push(groupResult(`${tier === "all" ? "All tiers" : tier}${vol === "HIGH_VOL" ? ", high-volume only" : ""}`, sub, tier, vol));
+      groups.push(groupResult(`${tier === "all" ? "All tiers" : tier}${vol === "HIGH_VOL" ? ", high-volume only" : ""}`, sub, tier, vol, base));
     }
   }
-  return { rows, updates, excluded, groups };
+  return { base, rows, updates, excluded, groups };
 }

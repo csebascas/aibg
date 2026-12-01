@@ -92,7 +92,7 @@ export function LinkReview({ rows, excluded, onToggle, onExclude, name, onChange
     </div>}
     {msg && <p className="mt-warn">{msg}</p>}
     <div className="mt-scroll" style={{ maxHeight: 520 }}><table className="mt-table">
-      <thead><tr><th>M Science contract-quarter</th><th>Linked Kalshi event</th><th>Check</th><th className="num">Reported</th><th className="num">Kalshi settled</th><th className="num">M Science off by</th><th className="num">Kalshi off by</th><th /></tr></thead>
+      <thead><tr><th>M Science contract-quarter</th><th>Linked Kalshi event</th><th>Check</th><th className="num">Reported</th><th className="num">Kalshi settled</th><th className="num" title="This settlement check always uses % of reported, whatever error base Results uses">M Science off by (% of reported)</th><th className="num" title="This settlement check always uses % of reported, whatever error base Results uses">Kalshi off by (% of reported)</th><th /></tr></thead>
       <tbody>{shown.map((r) => {
         const w = WORD[r.check.verdict];
         return <tr key={r.key} className={excluded.has(r.key) ? "mt-row-out" : undefined}>

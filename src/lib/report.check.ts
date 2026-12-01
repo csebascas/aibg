@@ -14,7 +14,7 @@ const variant = (label: string, pnl: number, settledQuarters = 8): BacktestVaria
   skipped: [{ label: "Before order-book history began", n: 1 }, { label: "No qualifying fill", n: 2 }, { label: "Outcomes still unknown", n: 1 }],
 });
 const summary: ReportSummary = {
-  generatedAt: "2026-11-30", synthetic: true, methodLabel: "50% threshold",
+  generatedAt: "2026-11-30", synthetic: true, methodLabel: "50% threshold", errorBase: "pct",
   provenance: { runId: "synthetic-run-id", indexVersion: "synthetic-index", indexBuiltAt: "2026-11-30T00:00:00Z", analysisRevision: "synthetic-revision" },
   excluded: { quarters: 1, estimates: 2 },
   rules: { spreadCapCents: 10, staleHours: 24, nearCloseHours: 48, fiscalWindowDays: [0, 75] },
@@ -24,7 +24,7 @@ const summary: ReportSummary = {
     notLinkedSameQuarter: 7, needsReview: 2, suspectLinks: 1, blocked: [{ why: "Estimate too close to market close", n: 2 }],
   },
   accuracy: {
-    quarters: 12, estimates: 24, mMedian: 0.031, kMedian: 0.052, mMean: 0.04, kMean: 0.06, mCloser: 7, kCloser: 4, ties: 1,
+    quarters: 12, estimates: 24, noScale: 3, mMedian: 0.031, kMedian: 0.052, mMean: 0.04, kMean: 0.06, mCloser: 7, kCloser: 4, ties: 1,
     meanDiff: -0.02, ci: [-0.04, 0.001], p: 0.06, side: { hits: 7, n: 11, p: 0.55 },
     byTiming: [{ label: "90–61 days before", n: 7, mErr: 0.05, kErr: 0.07, mCloser: 0.6 }, { label: "60–31 days before", n: 0, mErr: null, kErr: null, mCloser: null }, { label: "30–15 days before", n: 6, mErr: 0.02, kErr: 0.03, mCloser: 0.55 }, { label: "14–8 days before", n: 5, mErr: 0.07, kErr: 0.03, mCloser: 0.55 }, { label: "7–3 days before", n: 5, mErr: 0.02, kErr: 0.03, mCloser: 0.55 }],
     byVolume: [{ label: "Lower third", n: 4, mErr: 0.123456, kErr: 0.09, mCloser: 1 }, { label: "Middle third", n: 4, mErr: 0.03, kErr: 0.05, mCloser: 0.67 }, { label: "Upper third", n: 4, mErr: 0.02, kErr: 0.02, mCloser: 0.5 }],
@@ -73,6 +73,16 @@ ok(content.includes("6. References") && content.includes("10.1016/j.ijforecast.2
 ok(content.includes("Net return on simulated spending"), "sensitivity chart caption describes the measured return");
 ok(content.includes("Manual exclusions") && content.includes("full input"), "exclusion scope is visible");
 ok(!content.includes("Appendix") && !content.includes("Every quarter"), "individual outcomes remain outside the shareable report");
+
+ok(content.includes("Error base: % of reported") && content.includes("-2.0 pp") && content.includes("Median absolute percentage error"), "% of reported base is labeled and in percentage points");
+for (const [base, label, diff, unitWord] of [["steps", "Steps", "-0.02 steps", "Kalshi ladder steps"], ["mase", "MASE", "-0.02×", "typical yearly change"]] as const) {
+  const text = extractPages(await PDFDocument.load(await buildReportPdf({ ...summary, errorBase: base }))).join(" ");
+  ok(text.includes(`Error base: ${label}`) && text.includes(diff) && text.includes(unitWord), `${label} base: label, signed difference and unit appear`);
+  ok(!text.includes("-2.0 pp") && !text.includes("Median absolute percentage error"), `${label} base: no leftover percentage wording`);
+}
+ok(content.includes("MASE"), "reference [4] names MASE");
+ok(content.includes("3 further linked contract-quarters could not be scored"), "quarters the base cannot score are counted, not dropped silently");
+ok(content.includes("are excluded [4].") && !content.includes("[1, 4]") && !content.includes("excluded. ["), "citation sits inside the sentence");
 
 const limited = await buildReportPdf({
   ...summary, coverage: { ...summary.coverage, suspectLinks: null },

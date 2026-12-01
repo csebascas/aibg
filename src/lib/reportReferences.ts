@@ -20,7 +20,7 @@ export const REPORT_REFERENCES: readonly { id: number; title: string; detail: st
   {
     id: 4,
     title: "Hyndman RJ, Koehler AB. Another look at measures of forecast accuracy.",
-    detail: "International Journal of Forecasting. 2006, 22(4), 679–688. Discusses when percentage-based errors can be misleading.",
+    detail: "International Journal of Forecasting. 2006, 22(4), 679–688. Shows when percentage-based errors mislead and proposes the mean absolute scaled error (MASE), the default error base here.",
     url: "https://doi.org/10.1016/j.ijforecast.2006.03.001",
   },
   {
@@ -37,8 +37,8 @@ export const REPORT_LIMITATIONS = [
     detail: "Eligibility depends on Kalshi listing a comparable market and on usable prices and reported values. The accuracy sample may differ systematically from the full export.",
   },
   {
-    title: "Percentage errors",
-    detail: "Zero actuals are excluded. Values close to zero can disproportionately affect the mean percentage error [4].",
+    title: "Error base",
+    detail: "Averages depend on what each miss is divided by. MASE (miss ÷ the metric's typical change from a year earlier) needs earlier reported values for the same metric, so quarters without that history drop out. Steps (miss ÷ the median gap between neighbouring Kalshi strikes) depends on how Kalshi spaced the ladder. Percentage errors exclude zero actuals, and values close to zero can dominate the mean [4]. The base never changes which forecaster was closer on any one quarter, but each base can include a different set of quarters.",
   },
   {
     title: "Statistical dependence",

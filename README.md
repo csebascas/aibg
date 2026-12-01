@@ -45,7 +45,15 @@ The audit checks public Kalshi IDs and the allowed `meta.json`, `raw.json`, and 
 | Report | Downloadable study PDF. The agreed trading rules lead the abstract. Alternative settings appear in retrospective sensitivity analysis. |
 | How it’s calculated | Variable definitions, formulas, eligibility rules and data sources. |
 
-The Kalshi method selector applies to Results, Contracts, and the PDF. The default is the 50% threshold of the cleaned price ladder. The distribution mean is an alternative and can use a different set of forecasts. A **contract-quarter** means one company, metric, and fiscal period, including a full fiscal year when the period is Q0.
+The Kalshi method selector applies to Results, Contracts, and the PDF. The default is the 50% threshold of the cleaned price ladder. The distribution mean is an alternative and can use a different set of forecasts.
+
+The **error base** selector (testing since 2026-11-30) sets what each miss is divided by before misses from different metrics are averaged. It applies to the same views and to the findings JSON:
+
+- **MASE** (default): the metric's typical change from the same period a year earlier, averaged over the latest 8 earlier periods in the M Science file. It needs at least 4 such changes. This is the mean absolute scaled error of Hyndman & Koehler (2006).
+- **Steps**: the gap between neighbouring strikes on the event's Kalshi ladder (median gap). An error of 1.0 is one rung.
+- **% of reported**: the original measure, |forecast − reported| ÷ |reported|. Near-zero metrics such as comps can dominate it.
+
+Within a contract-quarter both forecasters are divided by the same number, so the base never changes who was closer on that quarter. It changes how much each quarter counts, and each base can score a different set of quarters (MASE needs about two years of earlier quarters, or five earlier full years for a full-year row). **Does the error base change the answer?** under Detailed checks compares all three, both on each base's own quarters and on only the quarters all three can score. The timing check flag and the Matching tab's settlement check stay on % of reported. A **contract-quarter** means one company, metric, and fiscal period, including a full fiscal year when the period is Q0.
 
 Use Matching to review settlement conflicts. **Leave out** is reversible and applies to the run’s accuracy, backtest, and report. Approval or rejection updates the private working index where local write tools are available. Re-running starts a fresh set of exclusions.
 

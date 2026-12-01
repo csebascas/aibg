@@ -3,18 +3,20 @@ import { ReportStudy } from "./ReportStudy";
 import { DEFAULT_RULES, PUB_STATUS_LABEL, runStage1, valueAtDecision, type Stage1Summary } from "../../lib/backtest";
 import { BOOK_HISTORY_START } from "../../lib/books";
 import { byPeriod, byVolume, perQuarter, summarize, type Summary } from "../../lib/breakouts";
+import { errorBaseInfo, type ErrorBase } from "../../lib/errorBase";
 import { median } from "../../lib/estimateStats";
 import { runMkTests } from "../../lib/mkTests";
 import type { PipelineResult } from "../../lib/pipeline";
 import { loadPublications } from "../../lib/publications";
 import type { BacktestVariant, ReportGroup, ReportSummary } from "../../lib/report";
+import { scaleFor } from "../../lib/mkTests";
 import { comparisonInputs, K_METHODS, observations, type KMethod } from "../../lib/scoring";
 import { NEAR_CLOSE_HOURS } from "../../lib/select";
 import type { FunnelKey } from "./Funnel";
 import "./report.css";
 
 export interface ReportInput {
-  res: PipelineResult; method: KMethod; excluded: Set<string>;
+  res: PipelineResult; method: KMethod; errorBase: ErrorBase; excluded: Set<string>;
   funnel: FunnelKey[];
   analysisRevision: string;
   indexBuiltAt: string;
@@ -39,12 +41,12 @@ const mean = (v: number[]) => (v.length ? v.reduce((a, b) => a + b, 0) / v.lengt
 const group = (label: string, s: Summary): ReportGroup => ({ label, n: s.n, mErr: s.mErr, kErr: s.kErr, mCloser: s.mCloser });
 
 /** Everything the PDF says, from the pipeline result and what the Results, Matching and Backtest tabs compute. */
-export async function gatherReport({ res, method, excluded, funnel, likely, suspects, analysisRevision, indexBuiltAt }: ReportInput, today = new Date()): Promise<ReportSummary> {
-  const tests = runMkTests(comparisonInputs(res, method, excluded));
+export async function gatherReport({ res, method, errorBase, excluded, funnel, likely, suspects, analysisRevision, indexBuiltAt }: ReportInput, today = new Date()): Promise<ReportSummary> {
+  const tests = runMkTests(comparisonInputs(res, method, excluded), errorBase);
   const g = tests.groups.find((x) => x.tier === "all" && x.vol === "all")!;
   const rows = tests.rows;
   // Side of Kalshi, timing and volume: the Results tab's headline (Headline.tsx).
-  const obs = observations(res, method, excluded);
+  const obs = observations(res, method, excluded, errorBase);
 
   const blocked = new Map<string, number>();
   for (const k of funnel) if (!k.linked && k.status === "blocked") blocked.set(k.rule ?? "", (blocked.get(k.rule ?? "") ?? 0) + 1);
@@ -79,6 +81,7 @@ export async function gatherReport({ res, method, excluded, funnel, likely, susp
   return {
     generatedAt: today.toISOString().slice(0, 10),
     methodLabel: K_METHODS.find((option) => option.id === method)!.label,
+    errorBase,
     provenance: { runId: res.manifest.runId, indexVersion: res.manifest.indexVersion, indexBuiltAt, analysisRevision },
     excluded: { quarters: excluded.size, estimates: res.selection.matched.filter(({ row }) => excluded.has(row.matchKey)).length },
     rules: { ...res.manifest.thresholds, nearCloseHours: NEAR_CLOSE_HOURS },
@@ -90,6 +93,7 @@ export async function gatherReport({ res, method, excluded, funnel, likely, susp
     },
     accuracy: {
       quarters: rows.length, estimates: tests.updates.length,
+      noScale: new Set(comparisonInputs(res, method, excluded).filter((i) => i.K !== null && i.A !== null && scaleFor(i, errorBase) === null).map((i) => i.matchKey)).size,
       mMedian: rows.length ? median(rows.map((r) => r.absErrM)) : null, kMedian: rows.length ? median(rows.map((r) => r.absErrK)) : null,
       mMean: mean(rows.map((r) => r.absErrM)), kMean: mean(rows.map((r) => r.absErrK)),
       mCloser: rows.filter((r) => r.mMinusK < 0).length, kCloser: rows.filter((r) => r.mMinusK > 0).length, ties: rows.filter((r) => r.mMinusK === 0).length,
@@ -104,7 +108,7 @@ export async function gatherReport({ res, method, excluded, funnel, likely, susp
 }
 
 export function Report(props: ReportInput) {
-  const { res, method, excluded, funnel, likely, suspects, analysisRevision, indexBuiltAt } = props;
+  const { res, method, errorBase, excluded, funnel, likely, suspects, analysisRevision, indexBuiltAt } = props;
   const [snapshot, setSnapshot] = useState<{ summary: ReportSummary; from: ReportInput; attempt: number } | null>(null);
   const [failure, setFailure] = useState<string | null>(null);
   const [attempt, setAttempt] = useState(0);
@@ -113,16 +117,16 @@ export function Report(props: ReportInput) {
     if (suspects === null) return;
     let current = true;
     setFailure(null);
-    const from = { res, method, excluded, funnel, likely, suspects, analysisRevision, indexBuiltAt };
+    const from = { res, method, errorBase, excluded, funnel, likely, suspects, analysisRevision, indexBuiltAt };
     gatherReport(from).then(
       (summary) => { if (current) setSnapshot({ summary, from, attempt }); },
       (error: unknown) => { if (current) setFailure(error instanceof Error ? error.message : "Report data is unavailable."); },
     );
     return () => { current = false; };
-  }, [res, method, excluded, funnel, likely, suspects, analysisRevision, indexBuiltAt, attempt]);
+  }, [res, method, errorBase, excluded, funnel, likely, suspects, analysisRevision, indexBuiltAt, attempt]);
 
   const from = snapshot?.from;
-  const summary = snapshot?.attempt === attempt && from?.res === res && from.method === method && from.excluded === excluded
+  const summary = snapshot?.attempt === attempt && from?.res === res && from.method === method && from.errorBase === errorBase && from.excluded === excluded
     && from.funnel === funnel && from.likely === likely && from.suspects === suspects && from.analysisRevision === analysisRevision
     && from.indexBuiltAt === indexBuiltAt ? snapshot.summary : null;
 
@@ -132,7 +136,7 @@ export function Report(props: ReportInput) {
         <p className="report-kicker">Research report</p>
         <h3 id="report-title">M Science estimates vs. Kalshi markets</h3>
         <p>Matching coverage, forecast accuracy, and a historical trading simulation.</p>
-        {summary && <p className="report-hero-meta">{summary.methodLabel} · Generated <time dateTime={summary.generatedAt}>{summary.generatedAt}</time> UTC</p>}
+        {summary && <p className="report-hero-meta">{summary.methodLabel} · Error base: {errorBaseInfo(summary.errorBase).label} · Generated <time dateTime={summary.generatedAt}>{summary.generatedAt}</time> UTC</p>}
       </div>
       {summary && <ReportDownload key={summary.provenance.runId} summary={summary} />}
     </header>
@@ -177,7 +181,7 @@ function ReportDownload({ summary }: { summary: ReportSummary }) {
     }
   };
 
-  const filename = `mscience-kalshi-report-${summary.generatedAt}-${summary.provenance.runId.slice(0, 8)}.pdf`;
+  const filename = `mscience-kalshi-report-${summary.generatedAt}-${summary.errorBase}-${summary.provenance.runId.slice(0, 8)}.pdf`;
   return <div className="report-export">
     {download?.from === summary ? <a className="report-download" href={download.url} download={filename}>Download PDF</a> :
       <button className="report-download" type="button" onClick={() => void exportPdf()} disabled={busy}>{busy ? "Preparing PDF…" : "Download PDF"}</button>}

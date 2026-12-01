@@ -7,6 +7,7 @@ import type { IndexRow, MatchIndex } from "./matchIndex";
 import { selectContracts, type Selection } from "./select";
 import { loadTicks as defaultLoadTicks, type LadderTicks } from "./prices";
 import { estimateK, tagVolumes, type KResult } from "./kEstimate";
+import { ladderStep, maseScales } from "./errorBase";
 import { leadTimeResults, runMkTests, type MkInput } from "./mkTests";
 
 export interface PipelineRow {
@@ -69,11 +70,14 @@ export async function runPipeline(csvText: string, index: MatchIndex, opts: Pipe
   // volume split over the events that have a usable K, so empty ladders don't drag the median
   tagVolumes(ks.filter((k) => k.K !== null || k.KMedianInterp !== null), audit);
 
+  // Error-base scales: MASE from every reported value in the file (all periods, matched or not), Steps from the event's full ladder.
+  const mase = maseScales(ingest.clean);
   const inputByLine = new Map<number, MkInput>();
   for (const m of selection.matched) {
     const k = kByLine.get(m.row.line); if (!k) continue;
     inputByLine.set(m.row.line, { matchKey: m.row.matchKey, tier: m.row.tier, estimateTs: k.T, reportTs: m.event.reportTs ?? null,
-      M: m.row.M, C: m.row.C, K: k.K, sigmaK: k.sigmaK, A: m.row.A, vol: k.volumeTag });
+      M: m.row.M, C: m.row.C, K: k.K, sigmaK: k.sigmaK, A: m.row.A, vol: k.volumeTag,
+      step: ladderStep(m.event.strikes), maseScale: mase.get(m.row.matchKey) ?? null });
   }
   const inputs = [...inputByLine.values()];
   const tests = runMkTests(inputs);
@@ -103,7 +107,7 @@ export async function runPipeline(csvText: string, index: MatchIndex, opts: Pipe
         if (!k) rows.push({ ...base, event: m.event, status: "k_failed", rule: "k_failed", reason: `Could not compute K: ${failByLine.get(line) ?? "unknown error"}` });
         else if (k.K === null && k.KMedianInterp === null) rows.push({ ...base, event: m.event, k, input, status: "k_failed", rule: "fit_excluded", reason: `Neither market method could produce an estimate (${k.flags.join(", ") || "no flags"}).` });
         else if (c.A === null) rows.push({ ...base, event: m.event, k, input, status: "unreported", reason: "Not reported yet; K is shown but not scored." });
-        else if (c.A === 0) rows.push({ ...base, event: m.event, k, input, status: "unscorable", rule: "zero_actual", reason: "The reported value is zero, so percent error is undefined." });
+        else if (c.A === 0) rows.push({ ...base, event: m.event, k, input, status: "unscorable", rule: "zero_actual", reason: "The reported value is zero: scored under MASE and Steps, but % of reported is undefined." });
         else rows.push({ ...base, event: m.event, k, input, status: "scored", reason: "Scored." });
       } else if (b) rows.push({ ...base, status: "blocked", rule: b.rule, reason: b.reason });
       else if (pending.has(line)) {
