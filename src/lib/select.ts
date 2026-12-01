@@ -130,6 +130,9 @@ export function selectContracts(rows: MsRow[], index: MatchIndex, audit: AuditLo
     }
     return null;
   };
+  // The file also carries this metric for that quarter: a neighbouring-quarter event belongs to that row, not this one.
+  const fileHas = (row: MsRow, fy: number | null, fq: number | null) =>
+    [...(siblings.get(`${aliasTicker(row.parts.ticker)}|${fy}|${fq}`) ?? [])].some((m) => phrase(m) === phrase(row.parts.metric));
 
   for (const row of rows) {
     const cands = byKey.get(row.matchKey) ?? [];
@@ -169,8 +172,8 @@ export function selectContracts(rows: MsRow[], index: MatchIndex, audit: AuditLo
           audit.log({ stage: "select", matchKey: row.matchKey, eventTicker: events[0]!.eventTicker, action: "FLAGGED", rule: "auto_metric_review", inputs: {}, result: { candidates: events.map((e) => e.eventTicker) }, reason: "An unlabelled Kalshi event has the same ticker, fiscal quarter, and metric phrase; review its rules before approving." });
         } else {
           // No exact phrase. Candidates: this ticker's unlabelled events in the same fiscal quarter, plus the
-          // quarter either side when that event closes after the estimate (fiscal vs calendar labels differ by
-          // company). Evidence: wording (with KPI shorthand spelled out) and whether consensus, else the
+          // quarter either side when that event closes after the estimate and the file has no row of this metric for
+          // that quarter (fiscal vs calendar labels differ by company). Evidence: wording (with KPI shorthand spelled out) and whether consensus, else the
           // estimate, sits inside the ladder's strikes. Only same-quarter events can link automatically.
           // Quarter index for the neighbour rule; a full year (quarter 0) has no neighbours, only itself.
           const qi = (fy: number | null, fq: number | null) => (fy === null || fq === null ? null : fq === 0 ? fy * 4 + 1000 : fy * 4 + fq);
@@ -179,7 +182,7 @@ export function selectContracts(rows: MsRow[], index: MatchIndex, audit: AuditLo
           const pool = index.rows.filter((e) => e.labelStatus === "UNLABELED" && aliasTicker(e.ticker) === aliasTicker(row.parts.ticker) && e.kalshiMetricPhrase !== null && qi(e.fiscalYear, e.fiscalQuarter) !== null)
             .map((e) => {
               const dq = qi(e.fiscalYear, e.fiscalQuarter)! - rowQ;
-              const near = row.parts.fiscalQuarter !== 0 && e.fiscalQuarter !== 0 && Math.abs(dq) === 1 && e.closeTs !== null && e.closeTs > T && e.closeTs - T < 150 * 86400;
+              const near = row.parts.fiscalQuarter !== 0 && e.fiscalQuarter !== 0 && Math.abs(dq) === 1 && e.closeTs !== null && e.closeTs > T && e.closeTs - T < 150 * 86400 && !fileHas(row, e.fiscalYear, e.fiscalQuarter);
               const sim = metricSimilarity(row.parts.metric, e.kalshiMetricPhrase!), clash = unitClash(row.unitKind, e.kalshiRulesText ?? "", e.kalshiMetricPhrase ?? "", e.strikes);
               return { e, same: dq === 0, near, score: sim.score, conflict: sim.conflict || clash, clash, fits: fitsLadder(e.strikes, row.C ?? row.M) };
             })
@@ -232,5 +235,16 @@ export function selectContracts(rows: MsRow[], index: MatchIndex, audit: AuditLo
       block(m.row, "one_to_one", "Several different M Science metrics were matched to this Kalshi event automatically; needs a human to pick.", {}, { event: evTicker }, evTicker);
     }
   }
+
+  // A suggestion whose every Kalshi event is already linked to another key is not a question for a person: no contract.
+  const linked = new Map<string, string[]>();
+  for (const m of out.matched) linked.set(m.event.eventTicker, [...(linked.get(m.event.eventTicker) ?? []), m.row.matchKey]);
+  const taken = new Set(out.reviewCandidates.filter((c) => c.events.every((e) => (linked.get(e.eventTicker) ?? []).some((k) => k !== c.row.matchKey))).map((c) => c.row));
+  for (const r of taken) {
+    out.noContract.push(r);
+    audit.log({ stage: "select", matchKey: r.matchKey, action: "REJECTED", rule: "linked_elsewhere", inputs: {}, result: {}, reason: "Every suggested Kalshi event is already linked to another M Science metric or quarter." });
+  }
+  out.reviewCandidates = out.reviewCandidates.filter((c) => !taken.has(c.row));
+  out.pendingReview = out.pendingReview.filter((r) => !taken.has(r));
   return out;
 }

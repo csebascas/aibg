@@ -117,8 +117,14 @@ ok(!rS.matched.some((m) => m.row.parts.ticker === "TWO"), "no clear winner betwe
 ok(rS.noContract.some((x) => x.parts.metric === "Revenue"), "unrelated metric stays no contract");
 // Two different metrics may not both claim one Kalshi event by wording.
 const idxD = parseMatchIndex({ version: "v", builtAt: "x", rows: [sim("D-1", "DUP", "revenue")] });
-const rD = selectContracts([row("DUP", "Revenue", "2026-09-30", 83), row("DUP", "Total Revenue Reported", "2026-09-30", 83)].map((x, i) => ({ ...x, line: i + 2 })), idxD, new AuditLog("t"));
-ok(rD.matched.length === 1 && rD.matched[0].row.parts.metric === "Revenue" && rD.matched[0].via === "auto_exact_key" && rD.reviewCandidates.length === 1 && rD.reviewCandidates[0].why![0].includes('"Revenue" fits better'), "exact wording wins the event; the other metric goes to a person, told which sibling fits better");
+const aD = new AuditLog("t");
+const rD = selectContracts([row("DUP", "Revenue", "2026-09-30", 83), row("DUP", "Total Revenue Reported", "2026-09-30", 83)].map((x, i) => ({ ...x, line: i + 2 })), idxD, aD);
+ok(rD.matched.length === 1 && rD.matched[0].row.parts.metric === "Revenue" && rD.matched[0].via === "auto_exact_key", "exact wording wins the event");
+// Its only suggestion is already linked to another key, so the other metric is not put to a person (2026-12-01).
+ok(!rD.reviewCandidates.length && !rD.pendingReview.length && rD.noContract.length === 1 && aD.forKey("DUP|Total Revenue Reported|2026|Q3").map((x) => x.rule).join() === "similar_metric_review,linked_elsewhere", "a suggestion pointing only at an event linked to another key leaves the review list");
+// The sibling could not keep the event (units bug blocks it): the event stays a suggestion, told which sibling fits better.
+const rD2 = selectContracts([{ ...row("DUP", "Revenue", "2026-09-30", 83_000), line: 2 }, { ...row("DUP", "Total Revenue Reported", "2026-09-30", 83), line: 3 }], idxD, new AuditLog("t"));
+ok(rD2.reviewCandidates.length === 1 && rD2.reviewCandidates[0].why![0].includes('"Revenue" fits better'), "an event no other key holds is still suggested, with the better sibling named");
 
 ok(bracketsLadder([80, 90], 85, null) && bracketsLadder([80, 90], 96, null) && !bracketsLadder([80, 90], 85_000, 84_000) && bracketsLadder([80, 90], 8500, 85), "bracket: loose margin, either M or C");
 let threw = false; try { parseMatchIndex({ version: "v", rows: [{ eventTicker: "x", marketTickers: [], strikes: [], r2Paths: [], labelStatus: "NOPE", strikeType: "ABOVE" }] }); } catch { threw = true; }
@@ -146,6 +152,11 @@ const sm = selectContracts([
 ok(sm.matched.some((m) => m.event.eventTicker === "F-SUBS" && m.via === "auto_fit_key"), "unique ladder fit + wording links automatically");
 ok(!sm.matched.some((m) => m.event.eventTicker === "N-SUBS") && sm.reviewCandidates.some((c) => c.events[0].eventTicker === "N-SUBS" && c.why![0][0] === "next/previous quarter"), "neighbouring quarter goes to review, never auto");
 ok(!sm.matched.some((m) => m.event.eventTicker === "C-SUBS") && sm.reviewCandidates.some((c) => c.events[0].eventTicker === "C-SUBS" && c.why![0].includes("meaning differs")), "meaning conflict never auto-links");
+// The file also has this metric for Q4: the Q4 event belongs to that row, so Q3 gets no neighbouring suggestion (2026-12-01).
+// The Q4 row is blocked (fiscal window), so nothing links N-SUBS: this is the neighbour rule, not the linked-elsewhere one.
+const q4 = (r: MsRow): MsRow => { const parts = { ...r.parts, fiscalQuarter: 4 as const }; return { ...r, parts, matchKey: normalizeKey(buildKey(parts)), keyDisplay: buildKey(parts) }; };
+const both = selectContracts([{ ...row("NEXT", "Paid Subscribers", "2026-09-30", 15), line: 204 }, { ...q4(row("NEXT", "Paid Subscribers", "2026-12-31", 15)), line: 205 }], smart, new AuditLog("t"));
+ok(!both.matched.length && !both.reviewCandidates.some((c) => c.row.line === 204) && both.noContract.some((x) => x.line === 204), "no neighbouring-quarter suggestion when the file has that metric for the event's quarter");
 
 // ── series memory and ladder scale ──
 import { strikeScaleOf } from "./matchIndex";
