@@ -143,7 +143,7 @@ near(headline.kErr, 0.05, 1e-12, "headline Kalshi miss");
 ok(headline.mCloser === 0, "headline names the same winner as detailed results");
 ok(byVolume(obs).groups.find((group) => group.summary.n > 0)?.summary.mCloser === 0, "volume groups retain paired quarter ranking");
 const breakout = byPeriod(obs);
-ok(breakout[1].quarters.n === 1 && breakout[2].quarters.n === 1, "fractional timing gaps enter a window");
+ok(breakout[0].quarters.n === 1 && breakout[1].quarters.n === 1, "fractional timing gaps enter a window");
 
 // Lead-time analysis uses the exact effective estimate timestamp and a public report timestamp;
 // it must not fall back to market close when the report time is unavailable.
@@ -161,17 +161,17 @@ ok(timed[1].daysBeforeReport === null, "missing report timestamp stays unbuckete
     { matchKey: "WINDOWED", tier: "T1", M: 110, C: null, K: 100, sigmaK: 1, A: 100, estimateTs: reportTs - 20 * 86400, reportTs },
     { matchKey: "WINDOWED", tier: "T1", M: 100, C: null, K: 110, sigmaK: 1, A: 100, estimateTs: reportTs - 16 * 86400, reportTs },
     { matchKey: "WINDOWED", tier: "T1", M: 105, C: null, K: 100, sigmaK: 1, A: 100, estimateTs: reportTs - 45 * 86400, reportTs },
-    { matchKey: "WINDOWED", tier: "T1", M: 110, C: null, K: 100, sigmaK: 1, A: 100, estimateTs: reportTs - 2.9 * 86400, reportTs },
+    { matchKey: "WINDOWED", tier: "T1", M: 110, C: null, K: 100, sigmaK: 1, A: 100, estimateTs: reportTs - 0.9 * 86400, reportTs },
     { matchKey: "WINDOWED", tier: "T1", M: 110, C: null, K: 100, sigmaK: 1, A: 100, estimateTs: reportTs - 20 * 86400, reportTs: null },
   ];
   const lead = leadTimeResults(snapshots);
   const mid = lead.find((x) => x.window.label === "30–15")!;
-  const early = lead.find((x) => x.window.label === "60–31")!;
+  const early = lead.find((x) => x.window.label === "90–31")!;
   ok(mid.rows.length === 1 && early.rows.length === 1, "one contract observation in each populated lead-time window");
   near(mid.rows[0].mMinusK, 0, 1e-12, "revisions are averaged within the 30–15 day window");
-  near(early.rows[0].mMinusK, 0.05, 1e-12, "60–31 day snapshot is retained independently");
+  near(early.rows[0].mMinusK, 0.05, 1e-12, "90–31 day snapshot is retained independently");
   ok(lead[0].excluded.tooLate === 1 && lead[0].excluded.noReportTime === 1, "late and undated snapshots are counted outside windows");
-  ok(leadTimeLabel(2.9) === null && leadTimeLabel(3) === "7–3" && leadTimeLabel(61) === "90–61", "lead-time boundaries are inclusive only where specified");
+  ok(leadTimeLabel(0.9) === null && leadTimeLabel(1) === "14–1" && leadTimeLabel(14) === "14–1" && leadTimeLabel(14.1) === "30–15" && leadTimeLabel(31) === "90–31" && leadTimeLabel(90.1) === null, "lead-time boundaries are inclusive only where specified");
   const primary = runMkTests(snapshots);
   ok(primary.rows.length === 1 && primary.updates.length === 5, "primary contract-quarter analysis remains unchanged");
 }

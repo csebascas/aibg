@@ -1,5 +1,5 @@
 import { Fragment, useEffect, useMemo, useState } from "react";
-import { DEFAULT_RULES, PUB_STATUS_LABEL, runStage1, valueAtDecision, type CurvePoint, type Publication, type PubResult, type Stage1Rules } from "../../lib/backtest";
+import { backtestBreakdowns, DEFAULT_RULES, PUB_STATUS_LABEL, runStage1, type GroupPnl, valueAtDecision, type CurvePoint, type Publication, type PubResult, type Stage1Rules } from "../../lib/backtest";
 import type { PipelineResult } from "../../lib/pipeline";
 import { loadPublications } from "../../lib/publications";
 import { CodeLine, compact, pctTxt } from "./shared";
@@ -29,6 +29,13 @@ export function Backtest({ res, excluded }: { res: PipelineResult; excluded: Set
   }, [run]);
 
   const vd = useMemo(() => (run ? valueAtDecision(run.results) : null), [run]);
+  // Average cumulative ladder volume at the estimate times, per quarter: the same number the accuracy volume thirds use.
+  const volumeByKey = useMemo(() => {
+    const sums = new Map<string, { t: number; n: number }>();
+    for (const r of res.rows) if (r.k && Number.isFinite(r.k.volume)) { const v = sums.get(r.key) ?? { t: 0, n: 0 }; v.t += r.k.volume; v.n++; sums.set(r.key, v); }
+    return new Map([...sums].map(([k, v]) => [k, v.t / v.n]));
+  }, [res]);
+  const split = useMemo(() => (run ? backtestBreakdowns(run.results, volumeByKey) : null), [run, volumeByKey]);
 
   if (!run || !vd) return <section className="card card-pad"><h3>Backtest</h3><p className="muted" role="status">
     {loadFailed ? "The local order-book data could not be loaded." : "Loading local order books…"}
@@ -65,8 +72,8 @@ export function Backtest({ res, excluded }: { res: PipelineResult; excluded: Set
       </div>
     </div>
 
-    {s.publications > 0 && s.eligible === 0 && s.skipped.date_only + s.skipped.unreliable_time === s.publications && <div className="mt-warn" role="note">
-      <b>This file can&rsquo;t be backtested: it has no publication clock times.</b> A raw M Science export only says which day each estimate is from, so the simulation can&rsquo;t tell whether a trade would have happened before or after M Science published. Upload a study-format CSV whose <code>estimate_ts</code> is the date and New York time of each publication (for example <code>2026-04-06 14:30</code>), before the report day and on or after Jan 8, 2026, when order-book history starts.
+    {s.assumedTime > 0 && <div className="mt-warn" role="note">
+      <b>{s.assumedTime} of {s.selected} estimates have only a date, no time.</b> They trade at 11:59 p.m. New York time on that date: the latest possible time, so the simulation never trades before M Science published. If M Science published earlier in the day, the real prices could have been better or worse. A study-format CSV with real times (<code>estimate_ts</code>, e.g. <code>2026-04-06 14:30</code>) removes this assumption.
     </div>}
 
     <div className="mt-kpis">
@@ -78,6 +85,17 @@ export function Backtest({ res, excluded }: { res: PipelineResult; excluded: Set
 
     <ValueCard vd={vd} rules={rules} />
 
+    {split && s.settled > 0 && <div className="card card-pad">
+      <h4 style={{ marginTop: 0 }}>Profit by timing and by contract volume</h4>
+      <p className="muted">The same settled trades as above, split the way the Results tab splits accuracy. The error base does not change the backtest: trades only compare the forecast with each strike, so there is no error-base split.</p>
+      <div className="mt-two">
+        <div><h4>By timing</h4><PnlTable rows={split.timing} />
+          <p className="muted">Days from the trade time to midnight UTC on the report day. Trades less than 1 day or more than 90 days out are left out of this table.</p></div>
+        <div><h4>By how much the contract traded</h4><PnlTable rows={split.volume.map((g) => ({ ...g, sub: g.range ? `${compact(g.range[0], 1)}–${compact(g.range[1], 1)} contracts` : undefined }))} />
+          <p className="muted">Quarters that traded, ranked by average cumulative trading volume at their estimate times and cut into equal thirds.{split.noVolume > 0 && ` ${split.noVolume} trades without a volume reading are left out.`}</p></div>
+      </div>
+    </div>}
+
     <div className="card card-pad">
       <h4 style={{ marginTop: 0 }}>Simulated profit by settlement day</h4>
       <Curve points={run.curve} />
@@ -88,7 +106,7 @@ export function Backtest({ res, excluded }: { res: PipelineResult; excluded: Set
     <div className="card card-pad">
       <h4 style={{ marginTop: 0 }}>Publication coverage</h4>
       <p aria-live="polite">{s.publications} linked · {s.eligible} eligible · {s.selected} selected · {s.traded} with simulated fills · {s.settled} with resolved fills</p>
-      <p className="muted">Eligibility requires a reliable publication time, an above-threshold ladder, and a time within order-book history. The source time must be verified in the study-format input. Raw exports carry dates only, so they are not eligible. When a public report day is known, the estimate must precede 00:00 UTC on that day. First and latest select among eligible publications before checking each snapshot for fills.</p>
+      <p className="muted">Eligibility requires a publication time, an above-threshold ladder, and a time within order-book history (from Jan 8, 2026). An estimate with only a date uses 11:59 p.m. New York time that day. A clock time marked unverified is not eligible. When a public report day is known, the estimate must precede 00:00 UTC on that day. First and latest select among eligible publications before checking each snapshot for fills.</p>
       <ul className="mt-skip">
         {skipCounts.map(([status, count]) => <li key={status}><b>{count}</b> · {PUB_STATUS_LABEL[status]}</li>)}
       </ul>
@@ -122,8 +140,8 @@ export function Backtest({ res, excluded }: { res: PipelineResult; excluded: Set
 }
 
 const cents = (v: number | null, signed = false) => (v === null ? "–" : `${signed && v > 0 ? "+" : v < 0 ? "−" : ""}${Math.abs(v).toFixed(1)}¢`);
-const publicationDate = (p: Publication) => p.T === null || !p.sourceTimeReliable || !Number.isFinite(p.T)
-  ? p.date : `${new Date(p.T * 1000).toISOString().slice(0, 19).replace("T", " ")} UTC`;
+const publicationDate = (p: Publication) => p.timeAssumed ? `${p.date} (date only, traded 11:59 p.m. ET)`
+  : p.T === null || !p.sourceTimeReliable || !Number.isFinite(p.T) ? p.date : `${new Date(p.T * 1000).toISOString().slice(0, 19).replace("T", " ")} UTC`;
 
 function ValueCard({ vd, rules }: { vd: ReturnType<typeof valueAtDecision>; rules: Stage1Rules }) {
   const paid = vd.avgMid === null || vd.avgEdge === null ? null : vd.avgMid + vd.avgEdge;
@@ -198,4 +216,16 @@ function Curve({ points }: { points: CurvePoint[] }) {
       {h && <span className="mt-curve-hover"><b>{h.label}</b> · {day(h.t)} · {usd(h.pnl)} · total {usd(h.cum)}</span>}
     </div>
   </div>;
+}
+
+function PnlTable({ rows }: { rows: (GroupPnl & { sub?: string })[] }) {
+  return <div className="mt-scroll"><table className="mt-table">
+    <thead><tr><th scope="col">Group</th><th scope="col" className="num">Quarters</th><th scope="col" className="num">Trades</th><th scope="col" className="num">Made money</th><th scope="col" className="num">Net profit</th><th scope="col" className="num">Spent</th><th scope="col" className="num">Return</th></tr></thead>
+    <tbody>{rows.map((g) => <tr key={g.id}>
+      <td>{g.label}{g.sub && <small className="mt-sub">{g.sub}</small>}</td>
+      <td className="num">{g.quarters}</td><td className="num">{g.trades}</td>
+      <td className="num">{g.trades ? `${g.profitable} of ${g.trades}` : "–"}</td>
+      <td className={`num ${g.pnl > 0 ? "mt-delta-good" : g.pnl < 0 ? "mt-delta-bad" : ""}`}>{g.trades ? usd(g.pnl) : "–"}</td>
+      <td className="num">{g.trades ? usd(g.spent) : "–"}</td><td className="num">{pctTxt(g.roi)}</td>
+    </tr>)}</tbody></table></div>;
 }

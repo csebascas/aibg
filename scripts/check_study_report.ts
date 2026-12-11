@@ -67,9 +67,11 @@ assert.equal(summary.accuracy.estimates, 34);
 assert.equal(summary.backtest?.variants.length, 6);
 const baseline = summary.backtest.variants[summary.backtest.standard];
 assert.equal(baseline.publications, 36);
-assert.equal(baseline.selected, 35);
+// Row 17's first revision has only a date: it trades at 11:59 p.m. New York on that date (backtest.ts, METHODOLOGY 7c).
+assert.equal(baseline.selected, 36);
+assert.equal(baseline.assumedTime, 1);
 assert.equal(baseline.settledQuarters, 18);
-assert.equal(baseline.settled, 35);
+assert.equal(baseline.settled, 35); // the date-only update is selected; one selected update does not settle in this synthetic set
 // Same study under the other bases. Every ladder is 90/100/110 (Steps = 10); the file has no earlier years, so MASE scores nothing.
 const steps = await gatherReport({ res, method: "median", errorBase: "steps", excluded: new Set(), funnel: funnelKeys(res, index),
   likely: 0, suspects: 0, analysisRevision: "synthetic-study", indexBuiltAt: index.builtAt }, new Date("2026-11-30T00:00:00Z"));

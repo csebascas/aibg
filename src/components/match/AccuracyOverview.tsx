@@ -5,7 +5,7 @@ import type { KMethod } from "./Results";
 import { pctTxt } from "./shared";
 
 type Point = { m: number; k: number; days: number | null };
-const WINDOWS = [{ label: "61–90 days", lo: 61, hi: 90 }, { label: "31–60 days", lo: 31, hi: 60 }, { label: "15–30 days", lo: 15, hi: 30 }, { label: "8–14 days", lo: 8, hi: 14 }, { label: "3–7 days", lo: 3, hi: 7 }];
+const WINDOWS = [{ label: "31–90 days", lo: 31, hi: 90 }, { label: "15–30 days", lo: 15, hi: 30 }, { label: "1–14 days", lo: 1, hi: 14 }];
 
 function summary(points: Point[]) {
   const n = points.length, mWins = points.filter((p) => p.m < p.k).length;

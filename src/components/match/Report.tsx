@@ -1,14 +1,14 @@
 import { useEffect, useRef, useState } from "react";
 import { ReportStudy } from "./ReportStudy";
-import { DEFAULT_RULES, PUB_STATUS_LABEL, runStage1, valueAtDecision, type Stage1Summary } from "../../lib/backtest";
+import { backtestBreakdowns, DEFAULT_RULES, PUB_STATUS_LABEL, runStage1, valueAtDecision, type GroupPnl, type Stage1Summary } from "../../lib/backtest";
 import { BOOK_HISTORY_START } from "../../lib/books";
 import { byPeriod, byVolume, perQuarter, summarize, type Summary } from "../../lib/breakouts";
-import { errorBaseInfo, type ErrorBase } from "../../lib/errorBase";
+import { ERROR_BASES, errorBaseInfo, type ErrorBase } from "../../lib/errorBase";
 import { median } from "../../lib/estimateStats";
 import { runMkTests } from "../../lib/mkTests";
 import type { PipelineResult } from "../../lib/pipeline";
 import { loadPublications } from "../../lib/publications";
-import type { BacktestVariant, ReportGroup, ReportSummary } from "../../lib/report";
+import type { BacktestVariant, PnlGroup, ReportGroup, ReportSummary } from "../../lib/report";
 import { scaleFor } from "../../lib/mkTests";
 import { comparisonInputs, K_METHODS, observations, type KMethod } from "../../lib/scoring";
 import { NEAR_CLOSE_HOURS } from "../../lib/select";
@@ -61,15 +61,21 @@ export async function gatherReport({ res, method, errorBase, excluded, funnel, l
     const settledQuarters = (results: ReturnType<typeof runStage1>["results"]) => new Set(results.filter((r) => r.status === "traded").map((r) => r.pub.key)).size;
     const skipReasons = Object.keys(PUB_STATUS_LABEL).filter((key) => key !== "traded") as (keyof Stage1Summary["skipped"])[];
     const variants: BacktestVariant[] = runs.map(({ label, summary: s, results }) => ({ label, publications: s.publications, eligible: s.eligible,
-      selected: s.selected, settled: s.settled, settledQuarters: settledQuarters(results), spent: s.cost + s.fees, pnl: s.pnl, roi: s.roi,
+      selected: s.selected, assumedTime: s.assumedTime, settled: s.settled, profitable: results.filter((r) => r.status === "traded" && (r.pnl ?? 0) > 0).length, settledQuarters: settledQuarters(results), spent: s.cost + s.fees, pnl: s.pnl, roi: s.roi,
       skipped: skipReasons.flatMap((key) => s.skipped[key] ? [{ label: PUB_STATUS_LABEL[key], n: s.skipped[key] }] : []) }));
     const standard = runs.findIndex((r) => r.standard);
     const results = runs[standard].results;
     const { n, avgMid, avgEdge, capturedPerContract } = valueAtDecision(results);
+    // Average cumulative ladder volume at the estimate times, per quarter: the number the accuracy volume thirds use (as in Backtest.tsx).
+    const sums = new Map<string, { t: number; n: number }>();
+    for (const r of res.rows) if (r.k && Number.isFinite(r.k.volume)) { const v = sums.get(r.key) ?? { t: 0, n: 0 }; v.t += r.k.volume; v.n++; sums.set(r.key, v); }
+    const split = backtestBreakdowns(results, new Map([...sums].map(([k, v]) => [k, v.t / v.n])));
+    const pnlGroup = (g: GroupPnl): PnlGroup => ({ label: g.label, trades: g.trades, profitable: g.profitable, quarters: g.quarters, spent: g.spent, pnl: g.pnl, roi: g.roi });
     backtest = { budget: DEFAULT_RULES.budget, feeRate: DEFAULT_RULES.feeRate, maxBookAgeHours: DEFAULT_RULES.maxBookAgeHours, variants, standard,
       bookHistoryStart: new Date(BOOK_HISTORY_START * 1000).toISOString().slice(0, 10),
       value: { n, avgMid, avgEdge, capturedPerContract,
-        quarters: new Set(results.filter((r) => valueAtDecision([r]).n > 0).map((r) => r.pub.key)).size } };
+        quarters: new Set(results.filter((r) => valueAtDecision([r]).n > 0).map((r) => r.pub.key)).size },
+      breakdown: { timing: split.timing.map(pnlGroup), volume: split.volume.map(pnlGroup) } };
   }
 
   const steps = [
@@ -102,6 +108,7 @@ export async function gatherReport({ res, method, errorBase, excluded, funnel, l
       side: (({ hits, n, p }) => ({ hits, n, p }))(summarize(perQuarter(obs)).side),
       byTiming: byPeriod(obs).map((p) => group(p.period.label, p.quarters)),
       byVolume: byVolume(obs).groups.map((v) => group(v.label, v.summary)),
+      byBase: ERROR_BASES.map((b) => ({ ...group(b.label, summarize(perQuarter(observations(res, method, excluded, b.id)))), base: b.id })),
     },
     backtest,
   };

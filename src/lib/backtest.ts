@@ -12,6 +12,7 @@
 // The deck's 2-sigma hard stop is not used: its sigma is still "to finalize". The price band replaces it for now.
 
 import { asksFor, bookAt, BOOK_HISTORY_START, type BookFile } from "./books";
+import { LEAD_TIME_WINDOWS, leadTimeLabel } from "./mkTests";
 
 export interface StrikeLeg {
   marketTicker: string; strike: number;
@@ -23,6 +24,8 @@ export interface Publication {
   line: number; key: string; display: string; eventTicker: string; date: string;
   /** Published time (unix s). The accuracy comparison's synthetic as-of time is never used here. */
   T: number | null; sourceTimeReliable: boolean; M: number;
+  /** True when the source gave only a date and T is the assumed time 11:59 p.m. New York time that day. */
+  timeAssumed?: boolean;
   /** Public report day begins at 00:00 UTC. */
   reportTs: number | null;
   strikeType: "ABOVE" | "RANGE";
@@ -81,6 +84,8 @@ export interface Stage1Summary {
   publications: number; eligible: number; selected: number;
   /** Publications with simulated fills and publications with an outcome for every fill. */
   traded: number; settled: number;
+  /** Selected publications whose time is the assumed end of their date (date-only source). */
+  assumedTime: number;
   skipped: Record<Exclude<PubStatus, "traded">, number>;
   cost: number; fees: number; payout: number; pnl: number;
   /** pnl / (cost + fees) over settled trades. */
@@ -95,7 +100,7 @@ const round2 = (x: number) => Math.round(x * 100) / 100;
 
 export function publicationSkipReason(p: Publication): IneligibleStatus | null {
   if (p.T === null) return "date_only";
-  if (!p.sourceTimeReliable || !Number.isFinite(p.T)) return "unreliable_time";
+  if ((!p.sourceTimeReliable && !p.timeAssumed) || !Number.isFinite(p.T)) return "unreliable_time";
   if (p.reportTs !== null && p.T >= p.reportTs) return "report_day_reached";
   if (p.strikeType !== "ABOVE") return "unsupported_ladder";
   if (p.T < BOOK_HISTORY_START) return "before_history";
@@ -222,6 +227,7 @@ export function runStage1(pubs: Publication[], r: Stage1Rules): { results: PubRe
     summary: {
       publications: results.length, eligible: selected.size + skipped.not_selected, selected: selected.size,
       traded: settled.length + skipped.unsettled, settled: settled.length, skipped,
+      assumedTime: [...selected].filter((p) => p.timeAssumed).length,
       cost, fees, payout, pnl, roi: cost + fees > 0 ? pnl / (cost + fees) : null,
       profitable: settled.filter((x) => x.pnl! > 0).length, losing: settled.filter((x) => x.pnl! < 0).length,
       contractHitRate: contracts ? settled.reduce((s, x) => s + x.legs.reduce((a, l) => a + (l.won ? l.contracts : 0), 0), 0) / contracts : null,
@@ -266,4 +272,35 @@ export function valueAtDecision(results: PubResult[]): ValueAtDecision {
     yes: stats(rows.filter((v) => v.side === "YES")), no: stats(rows.filter((v) => v.side === "NO")),
     capturedPerContract: contracts ? (traded.reduce((s, x) => s + x.pnl!, 0) / contracts) * 100 : null,
   };
+}
+
+/** Settled trades of one group: how many, how many made money, total profit and return on money spent. */
+export interface GroupPnl { id: string; label: string; sub?: string; trades: number; profitable: number; pnl: number; spent: number; roi: number | null; quarters: number }
+
+function groupPnl(id: string, label: string, rows: PubResult[], sub?: string): GroupPnl {
+  const spent = round2(rows.reduce((a, x) => a + x.cost + x.fees, 0)), pnl = round2(rows.reduce((a, x) => a + (x.pnl ?? 0), 0));
+  return { id, label, sub, trades: rows.length, profitable: rows.filter((x) => x.pnl! > 0).length, pnl, spent, roi: spent > 0 ? pnl / spent : null, quarters: new Set(rows.map((x) => x.pub.key)).size };
+}
+
+/**
+ * Settled trades split the same two ways as the accuracy results.
+ * Timing: elapsed days from the trade time to 00:00 UTC on the report day, in the accuracy windows (mkTests).
+ * Volume: quarters ranked by their average cumulative ladder volume at the estimate times (the accuracy pipeline's
+ * number, passed in by match key), cut into equal thirds of the quarters that traded. Every trade of a quarter
+ * falls in that quarter's third.
+ */
+export function backtestBreakdowns(results: PubResult[], volumeByKey: ReadonlyMap<string, number>) {
+  const settled = results.filter((x) => x.status === "traded");
+  const timing = LEAD_TIME_WINDOWS.map((w) => groupPnl(w.label, `${w.label} days before`, settled.filter((x) =>
+    x.pub.T !== null && x.pub.reportTs !== null && leadTimeLabel((x.pub.reportTs - x.pub.T) / 86400) === w.label)));
+  const keys = [...new Set(settled.map((x) => x.pub.key))].filter((k) => volumeByKey.has(k))
+    .sort((a, b) => volumeByKey.get(a)! - volumeByKey.get(b)! || a.localeCompare(b));
+  const n = keys.length, cuts = [0, Math.round(n / 3), Math.round((2 * n) / 3), n];
+  const names = ["Lower third", "Middle third", "Upper third"];
+  const volume = names.map((label, i) => {
+    const ks = keys.slice(cuts[i], cuts[i + 1]), set = new Set(ks);
+    const range = ks.length ? [volumeByKey.get(ks[0])!, volumeByKey.get(ks.at(-1)!)!] as const : null;
+    return { ...groupPnl(["low", "mid", "high"][i], label, settled.filter((x) => set.has(x.pub.key))), range };
+  });
+  return { timing, volume, noVolume: settled.filter((x) => !volumeByKey.has(x.pub.key)).length };
 }

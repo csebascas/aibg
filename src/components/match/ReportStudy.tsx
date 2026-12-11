@@ -157,6 +157,7 @@ function Simulation({ backtest }: { backtest: ReportSummary["backtest"] }) {
   const label = metric === "roi" ? "Return" : metric === "pnl" ? "Net profit" : "Resolved quarters";
   return <>
     <p>Simulated purchases use historical order books at publication time and a {money(backtest.budget)} budget per update. Default rules use {baseline.label}. <a href="#report-ref-3">[3]</a></p>
+    {!!baseline.assumedTime && <p className="report-note">{count(baseline.assumedTime)} of {count(baseline.selected)} updates have only a date. They trade at 11:59 p.m. New York time that day, the latest possible time, so no trade happens before the estimate existed.</p>}
     <dl className="report-metrics">
       <div><dt>Default return</dt><dd>{show ? pct(baseline.roi) : "—"}</dd></div>
       <div><dt>Default net profit</dt><dd>{show ? money(baseline.pnl) : "—"}</dd></div>

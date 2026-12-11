@@ -26,7 +26,7 @@ const summary: ReportSummary = {
   accuracy: {
     quarters: 12, estimates: 24, noScale: 3, mMedian: 0.031, kMedian: 0.052, mMean: 0.04, kMean: 0.06, mCloser: 7, kCloser: 4, ties: 1,
     meanDiff: -0.02, ci: [-0.04, 0.001], p: 0.06, side: { hits: 7, n: 11, p: 0.55 },
-    byTiming: [{ label: "90–61 days before", n: 7, mErr: 0.05, kErr: 0.07, mCloser: 0.6 }, { label: "60–31 days before", n: 0, mErr: null, kErr: null, mCloser: null }, { label: "30–15 days before", n: 6, mErr: 0.02, kErr: 0.03, mCloser: 0.55 }, { label: "14–8 days before", n: 5, mErr: 0.07, kErr: 0.03, mCloser: 0.55 }, { label: "7–3 days before", n: 5, mErr: 0.02, kErr: 0.03, mCloser: 0.55 }],
+    byTiming: [{ label: "90–31 days before", n: 7, mErr: 0.05, kErr: 0.07, mCloser: 0.6 }, { label: "30–15 days before", n: 6, mErr: 0.02, kErr: 0.03, mCloser: 0.55 }, { label: "14–1 days before", n: 5, mErr: 0.07, kErr: 0.03, mCloser: 0.55 }],
     byVolume: [{ label: "Lower third", n: 4, mErr: 0.123456, kErr: 0.09, mCloser: 1 }, { label: "Middle third", n: 4, mErr: 0.03, kErr: 0.05, mCloser: 0.67 }, { label: "Upper third", n: 4, mErr: 0.02, kErr: 0.02, mCloser: 0.5 }],
   },
   backtest: {
@@ -55,10 +55,10 @@ ok(new TextDecoder().decode(pdf.slice(0, 5)) === "%PDF-", "PDF signature");
 const doc = await PDFDocument.load(pdf);
 const pages = extractPages(doc);
 const content = pages.join(" ");
-ok(pages.length >= 4 && pages.length <= 8, "report paginates");
+ok(pages.length >= 4 && pages.length <= 12, "report paginates");
 ok(doc.getPages().every((p) => Math.round(p.getWidth()) === 612 && Math.round(p.getHeight()) === 792), "US Letter pages");
 ok(doc.getTitle() === "M Science estimates vs Kalshi prediction markets", "document title");
-ok(pages[0].includes("Synthetic demonstration") && pages[0].includes("Agreed default backtest") && pages[0].includes("$310") && pages[0].includes("Small sample"), "labeled fixture, default and sample caveat on first page");
+ok(pages[0].includes("Synthetic demonstration") && pages[0].includes("BACKTEST") && pages[0].includes("$310") && pages[0].includes("Small sample"), "labeled fixture, default and sample caveat on first page");
 ok(!pages[0].includes("$550") && !pages[0].includes("Data and matching coverage"), "abstract has its own page");
 ok(pages.some((p) => p.includes("2. Forecast accuracy") && p.includes("Figure 2.") && p.includes("95% confidence interval")), "accuracy explanation and confidence interval share a page");
 ok(pages.some((p) => p.includes("By time before the company report") && p.includes("Figure 3.") && p.includes("days before")), "lead-time heading, chart and table share a page");
