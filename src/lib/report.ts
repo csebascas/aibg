@@ -20,6 +20,10 @@ export interface ReportGroup {
 export interface BacktestVariant {
   label: string;
   publications: number; eligible: number; selected: number; settled: number; settledQuarters: number;
+  /** Selected updates that had only a date and trade at the assumed 11:59 p.m. New York time. */
+  assumedTime?: number;
+  /** Resolved updates whose net profit was above zero. */
+  profitable?: number;
   /** Amount paid for contracts plus fees, dollars. */
   spent: number; pnl: number;
   /** pnl / spent; null when nothing settled. */
@@ -55,6 +59,8 @@ export interface ReportSummary {
     meanDiff: number | null; ci: [number, number] | null; p: number | null;
     side: { hits: number; n: number; p: number | null };
     byTiming: ReportGroup[]; byVolume: ReportGroup[];
+    /** The all-quarter result re-run under every error base (each base scores its own set of quarters). */
+    byBase?: (ReportGroup & { base: ErrorBase })[];
   };
   backtest: null | {
     budget: number; feeRate: number; maxBookAgeHours: number; bookHistoryStart: string;
@@ -63,8 +69,20 @@ export interface ReportSummary {
     standard: number;
     /** Value at decision time under the default rules (the Backtest tab's card): middle price vs payout, per decision. */
     value?: { n: number; avgMid: number | null; avgEdge: number | null; quarters: number; capturedPerContract: number | null };
+    /** Default-rule resolved trades split by publish timing and by contract volume thirds (backtestBreakdowns). */
+    breakdown?: { timing: PnlGroup[]; volume: PnlGroup[] };
   };
 }
+export interface PnlGroup { label: string; trades: number; profitable: number; quarters: number; spent: number; pnl: number; roi: number | null }
+
+/** The two dials every backtest strategy turns, in plain words (one line each, shared by the PDF). */
+export const STRATEGY_KEY = [
+  "**Price band (10–90¢ or 20–80¢).** Only buys contracts priced inside the band. The tighter 20–80¢ band skips more near-certain and long-shot strikes, where the payoff is small or the bet unlikely.",
+  "**Which updates.** Every estimate trades each M Science update with a fresh budget. First per quarter trades only the earliest update (longest hold). Latest per quarter trades only the last update before the report (freshest signal).",
+];
+
+/** How much smaller M Science's average miss is than Kalshi's, as a share of Kalshi's (negative = M Science misses more). */
+export const errorGap = (mErr: number | null, kErr: number | null) => (mErr === null || kErr === null || !(kErr > 0) ? null : (kErr - mErr) / kErr);
 
 export const HINT_N = 30;
 
@@ -353,17 +371,38 @@ export async function buildReportPdf(s: ReportSummary): Promise<Uint8Array> {
   para(s.synthetic
     ? "This demonstration uses synthetic forecast, market, and order book records to exercise the paired accuracy and historical trading workflows."
     : "This study compares M Science forecasts with what Kalshi prices implied at the time of each update. Both forecasts are evaluated against the same reported company metric. A historical trading simulation estimates the return from trading on the M Science forecast using stored order books.");
-  if (standard && showTrade(standard)) {
-    const bh = 62;
-    rect(ML, y - bh, CW, bh, C.panel);
-    rect(ML, y - bh, 3, bh, standard.pnl >= 0 ? C.good : C.bad);
-    put(`Agreed default backtest · ${standard.label}`, ML + 16, y - 18, 10.5, B, C.ink);
-    put(`${signedUsd(standard.pnl)} net profit and ${pct(standard.roi)} return`, ML + 16, y - 43, 16, B, standard.pnl >= 0 ? C.goodInk : C.bad);
-    put(`${standard.settledQuarters} quarters · ${standard.settled} resolved updates`, ML + CW - 12, y - 18, 9, R, C.ink2, "r");
-    y -= bh + 12;
-  } else {
-    bullet(`Agreed default backtest: ${standard?.settledQuarters ?? 0} contract-quarters with resolved trades. ${suppressed}`);
+  // The three headline numbers, side by side: win rate, error difference, backtest.
+  const decided = a.mCloser + a.kCloser;
+  const winRate = showAccuracy && decided ? a.mCloser / decided : null;
+  const gap = showAccuracy ? errorGap(a.mMean, a.kMean) : null;
+  const tiles: { label: string; big: string; color: Color; lines: string[] }[] = [
+    { label: "1 · WIN RATE", big: winRate === null ? "-" : pct(winRate, 0), color: C.ink,
+      lines: winRate === null ? [suppressed] : [`M Science was closer to the reported number than Kalshi in ${a.mCloser} of ${decided} quarters.`,
+        a.side.n >= MIN_REPORT_QUARTERS ? `Right side of Kalshi: ${pct(a.side.hits / a.side.n, 0)} (${pTxt(a.side.p)}).` : ""] },
+    { label: "2 · ERROR DIFFERENCE", big: gap === null ? "-" : `${pct(Math.abs(gap), 0)} ${gap >= 0 ? "smaller" : "larger"}`, color: gap !== null && gap < 0 ? C.bad : C.goodInk,
+      lines: gap === null ? [suppressed] : [`M Science's average miss vs Kalshi's: ${err(a.mMean)} vs ${err(a.kMean)} (${errorBaseInfo(eb).label}).`,
+        `Paired test ${pTxt(a.p)}${a.p !== null && a.p >= 0.05 ? ": not yet conclusive" : ""}.`] },
+    { label: "3 · BACKTEST", big: standard && showTrade(standard) ? signedUsd(standard.pnl) : "-", color: standard && standard.pnl < 0 ? C.bad : C.goodInk,
+      lines: standard && showTrade(standard) ? [`${pct(standard.roi)} return on ${usd(standard.spent)} spent, default rules (${standard.label}).`,
+        `${standard.profitable !== undefined ? `${standard.profitable} of ${standard.settled} trades made money` : `${standard.settled} resolved updates`}.`] : [suppressed] },
+  ];
+  {
+    const gapX = 10, tw = (CW - 2 * gapX) / 3, th = 108;
+    ensure(th + 10);
+    tiles.forEach((t, i) => {
+      const x = ML + i * (tw + gapX);
+      rect(x, y - th, tw, th, C.panel);
+      rect(x, y - 3, tw, 3, t.color);
+      put(t.label, x + 10, y - 17, 8.5, SB, C.ink2);
+      put(fit(t.big, SB, 19, tw - 20), x + 10, y - 41, 19, SB, t.color);
+      let ly = y - 58;
+      for (const ln of t.lines.filter(Boolean)) for (const row of layout(tokens(ln, R), 8.5, tw - 20, R)) {
+        put(row.map(({ t: w }) => w).join(" "), x + 10, ly, 8.5, R, C.ink2); ly -= 10.5;
+      }
+    });
+    y -= th + 12;
   }
+  para("Win rate counts quarters where M Science's miss was smaller. Error difference compares average misses: \"30% smaller\" means M Science's average miss was 30% below Kalshi's. The backtest buys Kalshi contracts on the side M Science's forecast points to and holds them to settlement. Page 2 breaks each number down.", { size: 9.5, color: C.ink2 });
   bullet(`Accuracy sample: **${plural(a.quarters, "contract-quarter")}** and **${plural(a.estimates, "paired publication")}**. A contract-quarter is one company, metric and fiscal period.${a.noScale ? ` ${plural(a.noScale, "further linked contract-quarter")} could not be scored because ${errorBaseInfo(eb).label} needs ${NEEDS[eb]}.` : ""}`);
   if (showAccuracy) {
     bullet(`Median ${errorName(eb)}: **${err(a.mMedian)}** for M Science and **${err(a.kMedian)}** for Kalshi. M Science was closer for ${a.mCloser} quarters, Kalshi for ${a.kCloser}, with ${a.ties} ties.`);
@@ -371,6 +410,74 @@ export async function buildReportPdf(s: ReportSummary): Promise<Uint8Array> {
   } else bullet(suppressed);
   if (a.quarters < HINT_N) para(`**Small sample.** With fewer than ${HINT_N} contract-quarters, treat accuracy estimates and tests as exploratory.`, { font: I, size: 10.5, color: C.bad });
   para("The sample covers only metrics with eligible Kalshi markets. Simulated returns depend on historical data coverage and assumptions about order execution.", { size: 10.5, color: C.ink2 });
+
+  // ── key results in detail: the three numbers, each broken down ──
+  newPage();
+  heading("Key results in detail");
+  para("Each row repeats the two accuracy numbers for one slice of the sample. Win rate is the share of quarters where M Science was closer. Error difference is how much smaller (green) or larger (red) M Science's average miss was than Kalshi's. Slices are exploratory: groups are small and share companies.", { size: 10.5 });
+  {
+    type Slice = { label: string; g: ReportGroup; base: ErrorBase };
+    const sections: { title: string; rows: Slice[] }[] = [
+      { title: "By error base", rows: (a.byBase ?? []).map((g) => ({ label: `${errorBaseInfo(g.base).label}${g.base === eb ? " (this report)" : ""}`, g, base: g.base })) },
+      { title: "By publish time", rows: a.byTiming.map((g) => ({ label: g.label, g, base: eb })) },
+      { title: "By contract volume", rows: a.byVolume.map((g) => ({ label: g.label, g, base: eb })) },
+    ];
+    const ok = (g: ReportGroup) => showAccuracy && g.n >= MIN_REPORT_QUARTERS;
+    const cols = [{ head: "Slice", w: 150 }, { head: "Quarters", w: 52, align: "r" as const }, { head: "Win rate", w: 56, align: "r" as const },
+      { head: "M Science miss", w: 76, align: "r" as const }, { head: "Kalshi miss", w: 66, align: "r" as const }, { head: "Error difference", w: CW - 400, align: "r" as const }];
+    const rows: Cell[][] = [];
+    for (const sec of sections) {
+      if (!sec.rows.length) continue;
+      rows.push([{ t: sec.title, bold: true }, "", "", "", "", ""]);
+      for (const { label, g, base } of sec.rows) {
+        const gp = errorGap(g.mErr, g.kErr);
+        rows.push(ok(g)
+          ? [`   ${label}`, String(g.n), pct(g.mCloser, 0), errTxt(g.mErr, base), errTxt(g.kErr, base),
+            { t: gp === null ? "-" : `${pct(Math.abs(gp), 0)} ${gp >= 0 ? "smaller" : "larger"}`, color: gp !== null && gp < 0 ? C.bad : C.goodInk }]
+          : [`   ${label}`, String(g.n), "-", "-", "-", "withheld"]);
+      }
+    }
+    heading("1 and 2 · Win rate and error difference", 2, 120);
+    table(cols, rows);
+    para(`Each error base is its own ruler, so compare M Science with Kalshi within a row, not miss sizes across bases. Bases score different quarters (MASE needs about two years of history). Publish-time windows are measured to midnight UTC on the report day; a quarter can sit in more than one window. Volume thirds rank quarters by contracts traded at the estimate times. ${suppressed}`, { size: 9.5, color: C.ink2 });
+  }
+  if (bt && standard) {
+    keepTogether(() => {
+      heading("3 · Backtest results by strategy", 2, 150);
+      para(`Every strategy uses the same core rule: when M Science publishes, buy YES on each Kalshi strike below its forecast and NO on each strike above, at the real order-book prices of that moment, pay the ${Math.round(bt.feeRate * 100)}% fee formula, spend up to ${usd(bt.budget)} per update, and hold to settlement. The strategies differ only in which prices and which updates they trade.`, { size: 10.5 });
+      table([{ head: "Strategy", w: CW - 70 - 80 - 80 - 60 }, { head: "Trades", w: 70, align: "r" }, { head: "Won", w: 80, align: "r" }, { head: "Net profit", w: 80, align: "r" }, { head: "Return", w: 60, align: "r" }],
+        bt.variants.map((v, i) => [{ t: `${v.label}${i === bt.standard ? " (default)" : ""}`, bold: i === bt.standard }, String(v.settled),
+          showTrade(v) && v.profitable !== undefined ? `${v.profitable} (${pct(v.profitable / Math.max(1, v.settled), 0)})` : "-",
+          showTrade(v) ? { t: signedUsd(v.pnl), color: v.pnl < 0 ? C.bad : C.goodInk } : "-", showTrade(v) ? pct(v.roi) : "-"]));
+      for (const t of STRATEGY_KEY) para(t, { size: 9.5, gap: 2, bullet: true });
+      y -= 4;
+    });
+    const bd = bt.breakdown;
+    if (bd) keepTogether(() => {
+      heading("Default strategy by publish time and contract volume", 2, 140);
+      const pnlRow = (g: PnlGroup): Cell[] => g.quarters >= MIN_REPORT_QUARTERS
+        ? [`   ${g.label}`, String(g.trades), `${g.profitable} (${pct(g.profitable / Math.max(1, g.trades), 0)})`, usd(g.spent), { t: signedUsd(g.pnl), color: g.pnl < 0 ? C.bad : C.goodInk }, pct(g.roi)]
+        : [`   ${g.label}`, String(g.trades), "-", "-", "-", "withheld"];
+      table([{ head: "Group", w: 170 }, { head: "Trades", w: 50, align: "r" }, { head: "Won", w: 70, align: "r" }, { head: "Spent", w: 70, align: "r" }, { head: "Net profit", w: 70, align: "r" }, { head: "Return", w: CW - 430, align: "r" }], [
+        [{ t: "By publish time", bold: true }, "", "", "", "", ""], ...bd.timing.map(pnlRow),
+        [{ t: "By contract volume", bold: true }, "", "", "", "", ""], ...bd.volume.map(pnlRow),
+      ]);
+      para("The error base never enters the backtest: each trade compares the forecast with a strike, not with Kalshi's single-number estimate.", { size: 9.5, color: C.ink2 });
+    });
+  }
+  {
+    const lines = [
+      "**Read these numbers with their method error.** Kalshi does not publish one forecast. We derive it from the strike ladder (the 50% threshold, or the centre of a fitted normal distribution), and that step adds its own error to the win rate and error difference, much like human error in an analyst estimate. The two methods can disagree.",
+      standard?.assumedTime ? `${standard.assumedTime} of ${standard.selected} traded M Science updates carry only a date, so the backtest assumes 11:59 p.m. New York time that day. Rows with an exact time would make the timing claims firmer.` : "",
+      "The backtest does not use Kalshi's derived estimate at all, so it is free of that error, but it reuses one historical sample for every strategy: the best strategy looks better than it would going forward.",
+    ];
+    const box = () => { for (const t of lines.filter(Boolean)) para(t, { size: 9.5, gap: 4, indent: 10 }); };
+    const start = y;
+    measuring = true; box(); const h = start - y + 10; measuring = false; y = start;
+    ensure(h);
+    rect(ML, y - h, CW, h, C.panel); rect(ML, y - h, 3, h, C.bad);
+    y -= 6; box(); y = start - h - 8;
+  }
 
   // ── 1. coverage ──
   newPage();
@@ -423,7 +530,7 @@ export async function buildReportPdf(s: ReportSummary): Promise<Uint8Array> {
   } else para(suppressed);
 
   for (const { title, description, groups } of [
-    { title: "By time before the company report", description: "Elapsed 24-hour days from the market observation cutoff to midnight UTC on the indexed public report day. The windows use cutoffs at 3, 7, 14, 30, 60 and 90 days. Each upper bound and the overall 3-day floor are inclusive. Revisions within a window are averaged by quarter. A quarter can contribute to multiple windows.", groups: a.byTiming },
+    { title: "By time before the company report", description: "Elapsed 24-hour days from the market observation cutoff to midnight UTC on the indexed public report day, in three windows: 90–31, 30–15 and 14–1 days. Each upper bound and the overall 1-day floor are inclusive. Revisions within a window are averaged by quarter. A quarter can contribute to multiple windows.", groups: a.byTiming },
     { title: "By trading volume", description: "Contract-quarters are ranked into thirds by cumulative contracts traded across strikes through each observation cutoff, averaged over paired publications in the quarter.", groups: a.byVolume },
   ]) {
     keepTogether(() => {
@@ -444,7 +551,7 @@ export async function buildReportPdf(s: ReportSummary): Promise<Uint8Array> {
   else {
     para("The simulation tests a rule for trading on each M Science forecast update. A strike is the threshold named in a Kalshi contract. YES pays $1 if the reported outcome exceeds that threshold. NO pays $1 otherwise.");
     heading("Eligibility and execution", 2, 86);
-    bullet(`**Require a verified publication time.** Use linked above-threshold markets and verified times from the study-format file. Require publication before midnight UTC on the indexed report day when known. The local Predexon order book archive [3] begins ${bt.bookHistoryStart}. Coverage varies by market.`);
+    bullet(`**Use the publication time.** Use linked above-threshold markets and the times from the study-format file. An estimate with only a date is assumed to be published at 11:59 p.m. New York time that day, the latest possible time, so the simulation never trades before the estimate existed${standard.assumedTime ? ` (${standard.assumedTime} of ${standard.selected} updates under the default rules)` : ""}. Require publication before midnight UTC on the indexed report day when known. The local Predexon order book archive [3] begins ${bt.bookHistoryStart}. Coverage varies by market.`);
     bullet(`**Read the order book.** For each strike, use the newest snapshot at or before publication, at most ${bt.maxBookAgeHours} hours old. The order book records offers and how many contracts each offer can supply.`);
     bullet("**Choose a side.** Buy YES when the forecast exceeds the strike or NO when it falls below. Skip that strike when the two are equal.");
     bullet(`**Simulate purchases.** The agreed default is ${standard.label}, with both price bounds excluded. Take the cheapest eligible offers across strikes first, up to the recorded number of contracts and a fresh ${usd(bt.budget)} budget per update, including fees. At equal prices, start with the strike farther from the forecast.`);

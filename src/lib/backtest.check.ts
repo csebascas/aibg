@@ -1,6 +1,6 @@
 // Self-check for lib/books.ts + lib/backtest.ts (synthetic numbers only).
 import { asksFor, bookAt, parseBookFile } from "./books";
-import { choosePublications, DEFAULT_RULES, kalshiFee, runStage1, sideFor, tradePublication, valueAtDecision, type Publication } from "./backtest";
+import { backtestBreakdowns, choosePublications, publicationSkipReason, DEFAULT_RULES, kalshiFee, runStage1, sideFor, tradePublication, valueAtDecision, type Publication } from "./backtest";
 import type { IndexRow } from "./matchIndex";
 import { runPipeline } from "./pipeline";
 import { loadPublications } from "./publications";
@@ -80,6 +80,8 @@ const candidates: Publication[] = [pub, p2,
   { ...pub, line: 7, T: T0 - 1, strikeType: "RANGE" },
   { ...pub, line: 8, T: Date.UTC(2025, 11, 1) / 1000 },
 ];
+// A date-only estimate dated the day before the report trades at 11:59 p.m. New York, which is already the report day in UTC.
+ok(publicationSkipReason({ ...pub, T: T0 + 86400 + 3 * 3600, timeAssumed: true, sourceTimeReliable: false }) === "report_day_reached", "assumed end-of-day time still respects the report-day cutoff");
 const first = runStage1(candidates, { ...DEFAULT_RULES, use: "first" });
 const latest = runStage1(candidates, { ...DEFAULT_RULES, use: "latest" });
 ok(first.results.find((x) => x.status === "traded")?.pub.line === pub.line && latest.results.find((x) => x.status === "traded")?.pub.line === p2.line, "only eligible publications compete for first and latest");
@@ -137,17 +139,37 @@ globalThis.fetch = async (url) => {
 try {
   const pubs = await loadPublications(linked, new Set());
   const summary = runStage1(pubs, DEFAULT_RULES).summary;
-  ok(summary.publications === 2 && summary.skipped.date_only === 1 && summary.settled === 1, "book and outcome support a trade without candles or nonzero actual");
-  ok(pubs[0].T === T0 && pubs[1].T === null, "only the supplied publication clock enters execution");
+  ok(summary.publications === 2 && summary.skipped.date_only === 0 && summary.settled === 1 && summary.skipped.no_book === 1, "book and outcome support a trade without candles or nonzero actual");
+  // 2026-06-01 is a date only: it trades at 11:59 p.m. New York (EDT, UTC-4) = 03:59 UTC on 06-02, and the only book is older than 24 h.
+  ok(pubs[0].T === T0 && !pubs[0].timeAssumed, "a supplied clock is used as is");
+  ok(pubs[1].T === Date.UTC(2026, 5, 2, 3, 59) / 1000 && pubs[1].timeAssumed === true && summary.assumedTime === 1, "a date-only row trades at 11:59 p.m. New York on its date");
   ok(requests.length === 2 && requests.every((url) => url.startsWith("/data/contracts/kalshi/KXDEMO-100/")), "only public market assets requested once");
   ok((await loadPublications(linked, new Set([pubs[0].key]))).length === 0 && requests.length === 2, "manual exclusions apply before market reads");
   const original = linked.selection.matched[0];
   const unverified = await loadPublications({ selection: { ...linked.selection,
     matched: [{ ...original, row: { ...original.row, sourceTimeReliable: false } }],
   } }, new Set());
+  const rawDateOnly = await loadPublications({ selection: { ...linked.selection,
+    matched: [{ ...linked.selection.matched[1], row: { ...linked.selection.matched[1].row, sourceTimeReliable: false } }],
+  } }, new Set());
+  ok(publicationSkipReason(rawDateOnly[0]) === null, "a raw export's date-only row is eligible at its assumed time (the date is used, not a clock)");
   ok(unverified[0].T === T0 && runStage1(unverified, DEFAULT_RULES).summary.skipped.unreliable_time === 1 && unverified[0].legs.length === 0, "a clock marked unreliable stays visible and cannot request a book or execute");
 } finally {
   globalThis.fetch = savedFetch;
+}
+
+// Breakdowns: synthetic settled trades split by days to report and by quarter volume thirds.
+{
+  const R = T0 + 60 * 86400;
+  const mk = (key: string, daysOut: number, pnl: number) => ({ status: "traded", pnl, cost: 100, fees: 1, payout: 101 + pnl, legs: [], fills: [], contracts: 1,
+    pub: { key, T: R - daysOut * 86400, reportTs: R } }) as unknown as Parameters<typeof backtestBreakdowns>[0][number];
+  const rs = [mk("A", 45, 10), mk("A", 5, -4), mk("B", 20, 7), mk("C", 2, 3), mk("D", 0.5, 9)];
+  const b = backtestBreakdowns(rs, new Map([["A", 10], ["B", 20], ["C", 30]]));
+  ok(b.timing[0].trades === 1 && b.timing[1].trades === 1 && b.timing[2].trades === 2, "trades fall in 90–31 / 30–15 / 14–1; under 1 day is left out");
+  near(b.timing[2].pnl, -1, "14–1 window adds its trades");
+  ok(b.volume.map((g) => g.quarters).join() === "1,1,1" && b.volume[0].trades === 2, "every trade of a quarter sits in that quarter's third");
+  ok(b.noVolume === 1, "trades without a volume reading are counted, not placed");
+  near(b.volume[1].roi, 7 / 101, "return = profit / (cost + fees)");
 }
 
 console.log("backtest.check: all passed");

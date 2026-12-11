@@ -81,7 +81,7 @@ ok(aaa.input!.maseScale === 4 && aaa.input!.step === 5, `MASE scale = mean(|81-8
 const maseObs = observations(history, "median", undefined, "mase");
 ok(maseObs.length === 1 && Math.abs(maseObs[0].absErrM - 0.5) < 1e-12, "MASE miss = |101 - 103| / 4");
 ok(Math.abs(observations(history, "median", undefined, "steps")[0].absErrM - 0.4) < 1e-12, "Steps miss = |101 - 103| / 5");
-ok(r.leadTime.some((x) => x.window.label === "60–31" && x.rows.length > 0), "pipeline exposes ordered lead-time groups");
+ok(r.leadTime.some((x) => x.window.label === "90–31" && x.rows.length > 0), "pipeline exposes ordered lead-time groups");
 
 // Several M Science revisions of one contract use different timestamps, but share one
 // immutable Kalshi ladder file. The loader must only be called once for that event.

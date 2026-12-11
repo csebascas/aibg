@@ -64,6 +64,18 @@ FISCAL_YE_MONTH = {
     "EBAY": 12, "SHOP": 12, "SOFI": 12, "AFRM": 6, "AAL": 12, "VZ": 12, "CVNA": 12, "RBLX": 12,
     "TOST": 12, "DKNG": 12, "OKTA": 1, "SE": 12, "CART": 12, "MTN": 7, "PLNT": 12, "RELY": 12,
     "PSKY": 12, "TTAN": 12,
+    # Added 2026-12-04 from company filings (10-K/annual report fiscal year ends). 52/53-week years ending near
+    # a month end use that month. The settlement-window check in basis_for still flags a wrong entry.
+    "GOOG": 12, "AC": 12, "ALK": 12, "AXP": 12, "BA": 12, "BCE": 12, "BROS": 12, "BTSG": 12, "BULL": 12,
+    "CAVA": 12, "CDE": 12, "CHYM": 12, "CRWV": 12, "DAVE": 12, "DDOG": 12, "ETOR": 12, "EVLV": 12, "F": 12,
+    "FIG": 12, "FSLR": 12, "FUTU": 12, "GM": 12, "GRAB": 12, "GRND": 12, "HLT": 12, "INTC": 12, "JBLU": 12,
+    "KLAR": 12, "KVYO": 12, "LIF": 12, "LMND": 12, "LOB": 12, "LUV": 12, "MAR": 12, "MCD": 12, "MNDY": 12,
+    "MO": 12, "NCLH": 12, "NET": 12, "NTRA": 12, "NU": 12, "PAY": 12, "PBR": 12, "PLTR": 12, "PM": 12,
+    "RDDT": 12, "RKLB": 12, "ROKU": 12, "SCHW": 12, "SEZL": 12, "SG": 12, "SHAK": 12, "SNAP": 12, "STUB": 12,
+    "T": 12, "TLN": 12, "UAL": 12, "UBER": 12, "ULCC": 12, "VG": 12, "WH": 12, "WING": 12, "WK": 12,
+    "YOU": 12, "ZETA": 12,
+    "CCL": 11, "KMX": 2, "STZ": 2, "ATZ": 2, "ZS": 7,
+    "DOL": 1, "FIVE": 1, "GTLB": 1, "IOT": 1, "PATH": 1, "VSXY": 1, "ZM": 1,
 }
 # "unfiscal" window, days after the expected period end that the venue settles (outline: 0-75). Companies
 # report a bit before a month-end approximation of a 52/53-week quarter, so allow a few weeks early.

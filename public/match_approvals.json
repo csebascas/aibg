@@ -57,6 +57,28 @@
    "at": "2026-12-01T04:14:18Z"
   },
   {
+   "eventTicker": "KXKMX-26DECUSEDASP",
+   "status": "APPROVED",
+   "ticker": "KMX",
+   "fiscalYear": 2027,
+   "fiscalQuarter": 3,
+   "metricSha256": "202833b50afa600ac257c67be9d570f6d40ea8372b4194f9cf22f27c7a8d1273",
+   "kalshiFiscalLabel": null,
+   "by": "Claude (for Sebastian)",
+   "at": "2026-12-04T23:23:35Z"
+  },
+  {
+   "eventTicker": "KXKMX-26DECUSEDUNITS",
+   "status": "APPROVED",
+   "ticker": "KMX",
+   "fiscalYear": 2027,
+   "fiscalQuarter": 3,
+   "metricSha256": "f293b062102c66e06678682178c55f896b4e4df0fd443f3f2612daf882c1f12b",
+   "kalshiFiscalLabel": null,
+   "by": "Claude (for Sebastian)",
+   "at": "2026-12-04T23:23:35Z"
+  },
+  {
    "eventTicker": "KXKR-26SEPIDSALES",
    "status": "APPROVED",
    "ticker": "KR",

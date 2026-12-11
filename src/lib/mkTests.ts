@@ -138,20 +138,19 @@ export function aggregateContracts(snapshots: Resid[]): Resid[] {
 }
 
 /** Fixed report-relative windows, ordered from earliest to latest for presentation. */
-export interface LeadTimeWindow { label: "90–61" | "60–31" | "30–15" | "14–8" | "7–3"; minDays: number; maxDays: number; }
+export interface LeadTimeWindow { label: "90–31" | "30–15" | "14–1"; minDays: number; maxDays: number; }
+export const LEAD_TIME_MIN_DAYS = 1;
 export const LEAD_TIME_WINDOWS: readonly LeadTimeWindow[] = [
-  { label: "90–61", minDays: 60, maxDays: 90 },
-  { label: "60–31", minDays: 30, maxDays: 60 },
+  { label: "90–31", minDays: 30, maxDays: 90 },
   { label: "30–15", minDays: 14, maxDays: 30 },
-  { label: "14–8", minDays: 7, maxDays: 14 },
-  { label: "7–3", minDays: 3, maxDays: 7 },
+  { label: "14–1", minDays: LEAD_TIME_MIN_DAYS, maxDays: 14 },
 ];
 
-/** The lower bound is exclusive except for the final 7–3 day window, whose three-day boundary is included. */
+/** The lower bound is exclusive except for the final 14–1 day window, whose one-day boundary is included. */
 export function leadTimeLabel(daysBeforeReport: number): LeadTimeWindow["label"] | null {
   if (!Number.isFinite(daysBeforeReport)) return null;
   for (const w of LEAD_TIME_WINDOWS) {
-    if (daysBeforeReport <= w.maxDays && (daysBeforeReport > w.minDays || (w.minDays === 3 && daysBeforeReport === 3))) return w.label;
+    if (daysBeforeReport <= w.maxDays && (daysBeforeReport > w.minDays || (w.minDays === LEAD_TIME_MIN_DAYS && daysBeforeReport === LEAD_TIME_MIN_DAYS))) return w.label;
   }
   return null;
 }
@@ -172,7 +171,7 @@ export function leadTimeResults(inputs: MkInput[], base: ErrorBase = "pct"): Lea
     if (row.daysBeforeReport === null) { excluded.noReportTime++; continue; }
     const label = leadTimeLabel(row.daysBeforeReport);
     if (label === null) {
-      if (row.daysBeforeReport < 3) excluded.tooLate++;
+      if (row.daysBeforeReport < LEAD_TIME_MIN_DAYS) excluded.tooLate++;
       else if (row.daysBeforeReport > 90) excluded.tooEarly++;
       continue;
     }

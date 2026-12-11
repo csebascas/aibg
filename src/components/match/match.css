@@ -310,3 +310,19 @@
 .mt-key { display: inline-block; width: 12px; height: 12px; border-radius: 2px; vertical-align: -1px; margin-right: 4px; }
 .mt-key.yes { background: color-mix(in srgb, var(--good) 45%, transparent); }
 .mt-key.no { background: color-mix(in srgb, var(--bad) 35%, transparent); }
+
+.mt-base-compare { display: grid; gap: 8px; padding: 12px; border: 1px solid var(--border); border-radius: 9px; }
+.mt-base-compare h4, .mt-base-compare p { margin: 0; }
+.mt-base-panels { display: grid; grid-template-columns: repeat(auto-fit, minmax(230px, 1fr)); gap: 10px; }
+.mt-base-panel { display: grid; gap: 4px; align-content: start; border: 1px solid var(--border); border-radius: 8px; padding: 10px 12px; }
+.mt-base-panel.sel { border-color: var(--client); }
+.mt-base-panel h5 { margin: 0; font-size: 15px; }
+.mt-base-panel h5 small { color: var(--muted); font-weight: 400; }
+.mt-base-bar { display: grid; grid-template-columns: 112px 1fr 76px; gap: 7px; align-items: center; font-size: 13px; }
+.mt-base-bar i { position: relative; display: block; height: 12px; border-radius: 999px; background: var(--grid); }
+.mt-base-bar i em { position: absolute; left: 50%; top: -3px; bottom: -3px; width: 1px; background: var(--axis); }
+.mt-base-bar b { display: block; height: 100%; min-width: 2px; border-radius: inherit; }
+.mt-base-bar b.c { background: var(--ink-2); }
+.mt-base-bar b.m { background: var(--client); }
+.mt-base-bar b.k { background: var(--kalshi); }
+.mt-base-bar strong { text-align: right; font-variant-numeric: tabular-nums; }
